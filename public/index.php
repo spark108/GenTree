@@ -5,6 +5,8 @@ declare(strict_types=1);
 use GenTree\Database;
 use GenTree\AccountRepository;
 use GenTree\AiSettings;
+use GenTree\ChatGptAi;
+use GenTree\ChatGptSettings;
 use GenTree\FamilyRepository;
 use GenTree\ImmichClient;
 use GenTree\ImmichSettings;
@@ -251,8 +253,10 @@ if (in_array($uri, ['/settings', '/accounts'], true) && $treeAvailable) {
                 $accountRepository->updateAlatheaSettings($_POST);
                 $_SESSION['account_success'] = 'Настройки входа через Alathea сохранены.';
             } elseif ($action === 'update_ai') {
-                $aiSettings->save($_POST);
+                $provider = $aiSettings->save($_POST);
                 $_SESSION['account_success'] = 'Настройки ИИ сохранены.';
+                header('Location: ' . $treeUrl('/settings?ai_tab=' . $provider) . '#ai-settings');
+                exit;
             } else {
                 throw new InvalidArgumentException('Неизвестное действие.');
             }
@@ -273,6 +277,24 @@ if (str_starts_with($uri, '/api/')) {
         if (!$treeManagement) {
             if (!$treeAvailable) {
                 respond(['error' => 'Дерево не найдено.'], 404);
+            }
+            if ($uri === '/api/ai/chatgpt/models' && $method === 'POST') {
+                if (!$auth->isAdmin() || !$auth->verifyCsrf((string) ($_SERVER['HTTP_X_CSRF_TOKEN'] ?? ''))) {
+                    respond(['error' => 'Откройте настройки с правами администратора.'], 403);
+                }
+                $body = file_get_contents('php://input', false, null, 0, 16385) ?: '';
+                if (strlen($body) > 16384) respond(['error' => 'Запрос превышает допустимый размер.'], 413);
+                $payload = json_decode($body, true);
+                if (!is_array($payload)) throw new InvalidArgumentException('Некорректный формат запроса.');
+                $key = ChatGptSettings::key($payload['key'] ?? '');
+                if ($key === '') $key = $aiSettings->load()['chatgpt']['api_key'];
+                if ($key === '') throw new InvalidArgumentException('Введите ключ OpenAI, чтобы получить модели проекта.');
+                session_write_close();
+                try {
+                    respond(['models' => (new ChatGptAi())->models($key)]);
+                } catch (RuntimeException $exception) {
+                    respond(['error' => $exception->getMessage()], 502);
+                }
             }
             if ($method !== 'GET' && !$canEditTree && $uri !== '/api/tree-preferences') {
                 respond(['error' => 'Недостаточно прав для изменения данных.'], 403);
@@ -815,7 +837,10 @@ function uploadPhoto(FamilyRepository $repository, int $personId): array
             </section>
         </main>
     <?php elseif ($route === 'editor'): ?>
-        <?php $aiEnabled = AiSettings::enabled($aiSettings->load()); ?>
+        <?php
+            $editorAiConfig = $aiSettings->load();
+            $aiEnabled = AiSettings::enabled($editorAiConfig);
+        ?>
         <main class="page-shell editor-shell">
             <div class="breadcrumbs"><a href="<?= htmlspecialchars($treeUrl('/people')) ?>">Люди</a><span>›</span><span id="editorCrumb">Редактор</span></div>
             <section class="page-heading compact-heading editor-heading">
@@ -841,9 +866,11 @@ function uploadPhoto(FamilyRepository $repository, int $personId): array
                         <button class="button ghost" id="fillPersonWithAi" type="button"<?= $aiEnabled ? '' : ' disabled' ?>>Заполнить пустые поля через ИИ</button>
                         <?php if ($aiEnabled): ?>
                             <p class="person-identity-hint">Нажмите <kbd>Ctrl+G</kbd> в поле, чтобы заполнить его по открытым источникам.</p>
-                            <label class="person-ai-source">Статья Википедии <small>необязательно</small>
-                                <input id="personAiSource" inputmode="url" maxlength="2048" placeholder="https://ru.wikipedia.org/wiki/…">
-                            </label>
+                            <?php if (!AiSettings::openAiSearch($editorAiConfig)): ?>
+                                <label class="person-ai-source">Статья Википедии <small>необязательно</small>
+                                    <input id="personAiSource" inputmode="url" maxlength="2048" placeholder="https://ru.wikipedia.org/wiki/…">
+                                </label>
+                            <?php endif; ?>
                             <p class="person-ai-status" id="personAiStatus" role="status" aria-live="polite"></p>
                             <ul class="person-ai-sources" id="personAiSources" aria-label="Источники"></ul>
                         <?php else: ?>
@@ -1030,6 +1057,13 @@ function uploadPhoto(FamilyRepository $repository, int $personId): array
             $alatheaConfig = $accountRepository->alatheaSettings();
             $alatheaCallback = alatheaCallbackUrl();
             $aiConfig = $aiSettings->load();
+            $aiTabs = ['custom' => 'Свой ИИ', 'chatgpt' => 'ChatGPT'];
+            $requestedAiTab = $_GET['ai_tab'] ?? null;
+            $aiTab = is_string($requestedAiTab) && isset($aiTabs[$requestedAiTab]) ? $requestedAiTab : $aiConfig['provider'];
+            $aiTabUrl = static fn (string $tab): string => htmlspecialchars($treeUrl('/settings?ai_tab=' . $tab) . '#ai-settings');
+            $chatgpt = $aiConfig['chatgpt'];
+            $savingAi = $method === 'POST' && ($_POST['action'] ?? '') === 'update_ai';
+            $savedAi = $accountSuccess === 'Настройки ИИ сохранены.';
             $roleLabels = ['admin' => 'Администратор', 'editor' => 'Редактор', 'reader' => 'Читатель'];
             $personOptions = static function (?int $selectedId) use ($peopleForAccounts): string {
                 $html = '<option value="">Не привязан</option>';
@@ -1048,8 +1082,8 @@ function uploadPhoto(FamilyRepository $repository, int $personId): array
                 <div><p class="eyebrow">Администрирование</p><h1>Настройки</h1></div>
                 <p class="heading-copy">Настройте исходный вид дерева и управляйте доступом пользователей.</p>
             </section>
-            <?php if ($accountError !== ''): ?><p class="account-notice error" role="alert"><?= htmlspecialchars($accountError, ENT_QUOTES, 'UTF-8') ?></p><?php endif; ?>
-            <?php if ($accountSuccess !== ''): ?><p class="account-notice success" role="status"><?= htmlspecialchars($accountSuccess, ENT_QUOTES, 'UTF-8') ?></p><?php endif; ?>
+            <?php if ($accountError !== '' && !$savingAi): ?><p class="account-notice error" role="alert"><?= htmlspecialchars($accountError, ENT_QUOTES, 'UTF-8') ?></p><?php endif; ?>
+            <?php if ($accountSuccess !== '' && !$savedAi): ?><p class="account-notice success" role="status"><?= htmlspecialchars($accountSuccess, ENT_QUOTES, 'UTF-8') ?></p><?php endif; ?>
             <section class="surface alathea-settings">
                 <div class="section-title"><div><p class="eyebrow">Внешняя авторизация</p><h2>Вход через Alathea</h2></div><span class="oauth-status<?= $alatheaConfig['enabled'] ? ' enabled' : '' ?>"><?= $alatheaConfig['enabled'] ? 'Подключено' : 'Не настроено' ?></span></div>
                 <form class="alathea-settings-form" method="post" action="<?= $settingsUrl ?>">
@@ -1068,32 +1102,110 @@ function uploadPhoto(FamilyRepository $repository, int $personId): array
                 </form>
                 <p class="oauth-help">Новые пользователи Alathea создаются автоматически с ролью «Читатель». Чтобы отключить внешний вход, очистите ClientID.</p>
             </section>
-            <section class="surface alathea-settings">
+            <section class="surface alathea-settings" id="ai-settings">
                 <div class="section-title">
                     <h2>ИИ для заполнения карточек</h2>
-                    <span class="oauth-status<?= AiSettings::enabled($aiConfig) ? ' enabled' : '' ?>"><?= AiSettings::enabled($aiConfig) ? 'Настроен' : 'Не настроен' ?></span>
+                    <span class="oauth-status<?= AiSettings::enabled($aiConfig) ? ' enabled' : '' ?>"><?= AiSettings::enabled($aiConfig) ? 'Используется ' . $aiTabs[$aiConfig['provider']] : 'Не настроен' ?></span>
                 </div>
-                <form class="alathea-settings-form ai-settings-form" method="post" action="<?= $settingsUrl ?>">
+                <nav class="ai-settings-tabs" aria-label="Режим ИИ">
+                    <?php foreach ($aiTabs as $tab => $label): ?>
+                        <a href="<?= $aiTabUrl($tab) ?>"<?= $tab === $aiTab ? ' aria-current="page"' : '' ?>><?= $label ?></a>
+                    <?php endforeach; ?>
+                </nav>
+                <form class="alathea-settings-form ai-settings-form" method="post" action="<?= $aiTabUrl($aiTab) ?>">
                     <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($auth->csrfToken(), ENT_QUOTES, 'UTF-8') ?>">
                     <input type="hidden" name="action" value="update_ai">
-                    <label>Адрес OpenAI-совместимого API
-                        <input name="ai_endpoint" type="url" maxlength="2048" value="<?= htmlspecialchars($aiConfig['ai_endpoint']) ?>" placeholder="http://127.0.0.1:11434/v1" autocomplete="off">
-                    </label>
-                    <label>Название модели
-                        <input name="ai_model" maxlength="200" value="<?= htmlspecialchars($aiConfig['ai_model']) ?>" placeholder="qwen3.5:4b" autocomplete="off">
-                    </label>
-                    <label>Ключ API
-                        <input name="ai_api_key" type="password" maxlength="2048" autocomplete="new-password" placeholder="<?= $aiConfig['ai_api_key'] !== '' ? 'Ключ сохранён' : 'Для Ollama можно оставить пустым' ?>">
-                    </label>
-                    <label>Адрес SearXNG <small>необязательно</small>
-                        <input name="ai_search_url" type="url" maxlength="2048" value="<?= htmlspecialchars($aiConfig['ai_search_url']) ?>" placeholder="https://search.example.org" autocomplete="off">
-                    </label>
-                    <?php if ($aiConfig['ai_api_key'] !== ''): ?>
-                        <label class="ai-remove-key"><input type="checkbox" name="ai_remove_key" value="1"> Удалить сохранённый ключ</label>
+                    <input type="hidden" name="ai_provider" value="<?= $aiTab ?>">
+                    <?php if ($aiTab === 'custom'): ?>
+                        <label>Адрес OpenAI-совместимого API
+                            <input name="ai_endpoint" type="url" maxlength="2048" value="<?= htmlspecialchars($aiConfig['ai_endpoint']) ?>" placeholder="http://127.0.0.1:11434/v1" autocomplete="off">
+                        </label>
+                        <label>Название модели
+                            <input name="ai_model" maxlength="200" value="<?= htmlspecialchars($aiConfig['ai_model']) ?>" placeholder="qwen3.5:4b" autocomplete="off">
+                        </label>
+                        <label>Ключ API
+                            <input name="ai_api_key" type="password" maxlength="2048" autocomplete="new-password" placeholder="<?= $aiConfig['ai_api_key'] !== '' ? 'Ключ сохранён' : 'Для Ollama можно оставить пустым' ?>">
+                        </label>
+                        <label>Адрес SearXNG <small>необязательно</small>
+                            <input name="ai_search_url" type="url" maxlength="2048" value="<?= htmlspecialchars($aiConfig['ai_search_url']) ?>" placeholder="https://search.example.org" autocomplete="off">
+                        </label>
+                        <?php if ($aiConfig['ai_api_key'] !== ''): ?>
+                            <label class="ai-remove-key"><input type="checkbox" name="ai_remove_key" value="1"> Удалить сохранённый ключ</label>
+                        <?php endif; ?>
+                    <?php else: ?>
+                        <label>Модель OpenAI
+                            <input name="chatgpt_model" maxlength="200" value="<?= htmlspecialchars($chatgpt['model']) ?>" autocomplete="off" required>
+                        </label>
+                        <label>Ключ OpenAI API
+                            <input name="chatgpt_api_key" type="password" maxlength="2048" autocomplete="new-password" placeholder="<?= $chatgpt['api_key'] !== '' ? 'Ключ сохранён' : 'Вставьте ключ проекта OpenAI' ?>">
+                        </label>
+                        <div class="ai-model-picker ai-settings-wide">
+                            <button class="button ghost" id="loadChatGptModels" type="button" disabled>Загрузить модели OpenAI</button>
+                            <label id="chatGptModelOptions" hidden>Модели проекта OpenAI
+                                <select id="chatGptModelList"></select>
+                                <small>Выберите модель, которая поддерживает Responses API и выбранные инструменты.</small>
+                            </label>
+                            <p class="person-ai-status ai-settings-wide" id="chatGptModelsStatus" role="status"></p>
+                        </div>
+                        <?php if ($chatgpt['api_key'] !== ''): ?>
+                            <label class="ai-remove-key ai-settings-wide"><input type="checkbox" name="chatgpt_remove_key" value="1"> Удалить сохранённый ключ</label>
+                        <?php endif; ?>
+                        <fieldset class="ai-settings-group ai-settings-wide">
+                            <legend>Навыки</legend>
+                            <label>Дополнительные инструкции
+                                <textarea name="chatgpt_instructions" rows="3" maxlength="<?= ChatGptSettings::MAX_INSTRUCTIONS ?>" placeholder="Например, отдавайте предпочтение архивам и первичным источникам."><?= htmlspecialchars($chatgpt['instructions']) ?></textarea>
+                            </label>
+                            <label>Идентификаторы навыков OpenAI
+                                <textarea name="chatgpt_skills" rows="3" maxlength="2560" spellcheck="false" placeholder="ID или ID@версия"><?= htmlspecialchars(implode("\n", $chatgpt['skills'])) ?></textarea>
+                                <small>До 10 навыков из проекта API, по одному на строку.</small>
+                            </label>
+                        </fieldset>
+                        <fieldset class="ai-settings-group ai-settings-wide">
+                            <legend>Функции</legend>
+                            <label class="ai-remove-key"><input type="checkbox" name="chatgpt_web_search" value="1"<?= $chatgpt['web_search'] ? ' checked' : '' ?>> Веб-поиск OpenAI</label>
+                            <label class="ai-remove-key"><input type="checkbox" name="chatgpt_external_web_access" value="1"<?= $chatgpt['external_web_access'] ? ' checked' : '' ?>> Доступ к актуальным веб-страницам</label>
+                            <p class="oauth-help ai-settings-wide">Без веб-поиска OpenAI GenTree передаёт модели материалы Википедии. При отключённом доступе к актуальным страницам веб-поиск OpenAI использует индекс.</p>
+                        </fieldset>
+                        <fieldset class="ai-settings-group ai-settings-wide">
+                            <legend>Ограничения</legend>
+                            <label>Разрешённые домены
+                                <textarea name="chatgpt_allowed_domains" rows="2" maxlength="25600" spellcheck="false" placeholder="Отсутствие списка разрешает любые домены"><?= htmlspecialchars(implode("\n", $chatgpt['allowed_domains'])) ?></textarea>
+                            </label>
+                            <label>Исключённые домены
+                                <textarea name="chatgpt_blocked_domains" rows="2" maxlength="25600" spellcheck="false" placeholder="По одному домену на строку"><?= htmlspecialchars(implode("\n", $chatgpt['blocked_domains'])) ?></textarea>
+                            </label>
+                            <label>Объём материалов поиска
+                                <select name="chatgpt_search_context_size">
+                                    <?php foreach (ChatGptSettings::SEARCH_SIZES as $value => $label): ?>
+                                        <option value="<?= $value ?>"<?= $value === $chatgpt['search_context_size'] ? ' selected' : '' ?>><?= $label ?></option>
+                                    <?php endforeach; ?>
+                                </select>
+                            </label>
+                            <label>Уровень рассуждения
+                                <select name="chatgpt_reasoning_effort">
+                                    <?php foreach (ChatGptSettings::EFFORTS as $value => $label): ?>
+                                        <option value="<?= $value ?>"<?= $value === $chatgpt['reasoning_effort'] ? ' selected' : '' ?>><?= $label ?></option>
+                                    <?php endforeach; ?>
+                                </select>
+                            </label>
+                            <label>Максимум вызовов инструментов
+                                <input name="chatgpt_max_tool_calls" type="number" min="1" max="<?= ChatGptSettings::MAX_TOOL_CALLS ?>" value="<?= $chatgpt['max_tool_calls'] ?>" required>
+                            </label>
+                            <label>Максимум токенов ответа
+                                <input name="chatgpt_max_output_tokens" type="number" min="<?= ChatGptSettings::MIN_OUTPUT_TOKENS ?>" max="<?= ChatGptSettings::MAX_OUTPUT_TOKENS ?>" value="<?= $chatgpt['max_output_tokens'] ?>" required>
+                            </label>
+                        </fieldset>
                     <?php endif; ?>
-                    <button class="button primary" type="submit">Сохранить</button>
+                    <?php if ($savingAi && $accountError !== ''): ?>
+                        <p class="form-error ai-settings-wide" role="alert"><?= htmlspecialchars($accountError) ?></p>
+                    <?php elseif ($savedAi): ?>
+                        <p class="password-message success ai-settings-wide" role="status"><?= $accountSuccess ?></p>
+                    <?php endif; ?>
+                    <button class="button primary" type="submit">Сохранить и использовать</button>
                 </form>
-                <p class="oauth-help">По умолчанию GenTree ищет в Википедии. Для поиска по другим сайтам укажите сервер SearXNG с поддержкой JSON.</p>
+                <?php if ($aiTab === 'custom'): ?>
+                    <p class="oauth-help">По умолчанию GenTree ищет в Википедии. Для поиска по другим сайтам укажите сервер SearXNG с поддержкой JSON.</p>
+                <?php endif; ?>
             </section>
             <?php if ($archiveDefaults !== null): ?>
             <section class="surface archive-defaults">
@@ -1474,6 +1586,9 @@ function uploadPhoto(FamilyRepository $repository, int $personId): array
     <div class="toast" id="toast" role="status"></div>
     <?php if ($route === 'editor' && $aiEnabled): ?>
         <script src="/assets/person-ai.js?v=<?= (int) filemtime(__DIR__ . '/assets/person-ai.js') ?>" defer></script>
+    <?php endif; ?>
+    <?php if ($route === 'settings' && $aiTab === 'chatgpt'): ?>
+        <script src="/assets/ai-settings.js?v=<?= (int) filemtime(__DIR__ . '/assets/ai-settings.js') ?>" defer></script>
     <?php endif; ?>
     <script src="/assets/app.js?v=<?= (int) filemtime(__DIR__ . '/assets/app.js') ?>" defer></script>
 </body>

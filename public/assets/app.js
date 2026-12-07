@@ -42,7 +42,7 @@ async function api(path, options = {}) {
     if (!(request.body instanceof FormData)) {
         request.headers = { "Content-Type": "application/json", ...request.headers };
     }
-    const usesCsrf = path.startsWith("/api/trees/") || /^\/api\/person(?:\/|$)/.test(path);
+    const usesCsrf = path.startsWith("/api/trees/") || /^\/api\/(?:person|ai)(?:\/|$)/.test(path);
     if (usesCsrf && request.method && request.method !== "GET") {
         request.headers["X-CSRF-Token"] = $("#treeAccessForm input[name=csrf_token]").value;
     }

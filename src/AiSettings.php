@@ -6,6 +6,7 @@ namespace GenTree;
 
 use InvalidArgumentException;
 use PDO;
+use Throwable;
 
 final class AiSettings
 {
@@ -15,39 +16,69 @@ final class AiSettings
 
     public function load(): array
     {
-        return $this->pdo->query(
+        $settings = $this->pdo->query(
             'SELECT ai_endpoint, ai_model, ai_api_key, ai_search_url FROM archive_settings WHERE id = 1'
         )->fetch();
+        // Legacy rows store a plain URL and key. The same columns hold both profiles as JSON after ChatGPT is configured.
+        $options = self::unpack($settings['ai_search_url']);
+        $keys = self::unpack($settings['ai_api_key']);
+        $settings['ai_search_url'] = $options['custom'] ?? $settings['ai_search_url'];
+        $settings['ai_api_key'] = $keys['custom'] ?? $settings['ai_api_key'];
+        $settings['provider'] = ($options['provider'] ?? '') === 'chatgpt' ? 'chatgpt' : 'custom';
+        $settings['chatgpt'] = array_replace(ChatGptSettings::DEFAULTS, $options['chatgpt'] ?? [], [
+            'api_key' => $keys['chatgpt'] ?? '',
+        ]);
+        return $settings;
     }
 
     public static function enabled(array $settings): bool
     {
+        if (($settings['provider'] ?? '') === 'chatgpt') {
+            return $settings['chatgpt']['api_key'] !== '';
+        }
         return $settings['ai_endpoint'] !== '' && $settings['ai_model'] !== '';
     }
 
-    public function save(array $input): void
+    public static function openAiSearch(array $settings): bool
     {
-        $endpoint = $this->url($input['ai_endpoint'] ?? null, 'Адрес API');
-        $searchUrl = $this->url($input['ai_search_url'] ?? null, 'Адрес SearXNG');
-        $model = $this->text($input['ai_model'] ?? null, 200, 'Название модели');
-        $newKey = $this->text($input['ai_api_key'] ?? null, 2048, 'Ключ API');
-        if ($endpoint !== '' && $model === '') {
-            throw new InvalidArgumentException('Укажите название модели для этого API.');
-        }
+        return ($settings['provider'] ?? '') === 'chatgpt' && $settings['chatgpt']['web_search'];
+    }
 
-        $current = $this->load();
-        $key = '';
-        if ($endpoint !== '' && empty($input['ai_remove_key'])) {
-            $key = $newKey;
-            if ($key === '' && $endpoint === $current['ai_endpoint']) {
-                $key = $current['ai_api_key'];
-            }
+    public function save(array $input): string
+    {
+        $provider = $input['ai_provider'] ?? 'custom';
+        if (!in_array($provider, ['custom', 'chatgpt'], true)) {
+            throw new InvalidArgumentException('Выберите режим ИИ.');
         }
-        $update = $this->pdo->prepare(
-            'UPDATE archive_settings SET ai_endpoint = ?, ai_model = ?, ai_api_key = ?, ai_search_url = ?,
-             updated_at = CURRENT_TIMESTAMP WHERE id = 1'
-        );
-        $update->execute([$endpoint, $model, $key, $searchUrl]);
+        $this->pdo->beginTransaction();
+        try {
+            $settings = $this->load();
+            if ($provider === 'chatgpt') {
+                $settings['chatgpt'] = ChatGptSettings::fromInput($input, $settings['chatgpt']['api_key']);
+            } else {
+                $settings = $this->updateCustom($settings, $input);
+            }
+            $chatgpt = $settings['chatgpt'];
+            $chatgptKey = $chatgpt['api_key'];
+            unset($chatgpt['api_key']);
+
+            $keys = $chatgptKey === '' ? $settings['ai_api_key'] : self::pack([
+                'custom' => $settings['ai_api_key'], 'chatgpt' => $chatgptKey,
+            ]);
+            $options = self::pack([
+                'custom' => $settings['ai_search_url'], 'provider' => $provider, 'chatgpt' => $chatgpt,
+            ]);
+            $update = $this->pdo->prepare(
+                'UPDATE archive_settings SET ai_endpoint = ?, ai_model = ?, ai_api_key = ?, ai_search_url = ?,
+                 updated_at = CURRENT_TIMESTAMP WHERE id = 1'
+            );
+            $update->execute([$settings['ai_endpoint'], $settings['ai_model'], $keys, $options]);
+            $this->pdo->commit();
+            return $provider;
+        } catch (Throwable $exception) {
+            $this->pdo->rollBack();
+            throw $exception;
+        }
     }
 
     public static function chatUrl(string $url): string
@@ -57,6 +88,37 @@ final class AiSettings
             return $url;
         }
         return $url . ($path === '' ? '/v1/chat/completions' : '/chat/completions');
+    }
+
+    private function updateCustom(array $settings, array $input): array
+    {
+        $endpoint = $this->url($input['ai_endpoint'] ?? null, 'Адрес API');
+        $model = $this->text($input['ai_model'] ?? null, 200, 'Название модели');
+        $newKey = $this->text($input['ai_api_key'] ?? null, 2048, 'Ключ API');
+        if ($endpoint !== '' && $model === '') {
+            throw new InvalidArgumentException('Укажите название модели для этого API.');
+        }
+        $key = '';
+        if ($endpoint !== '' && empty($input['ai_remove_key'])) {
+            $key = $newKey !== '' || $endpoint !== $settings['ai_endpoint'] ? $newKey : $settings['ai_api_key'];
+        }
+        $settings['ai_search_url'] = $this->url($input['ai_search_url'] ?? null, 'Адрес SearXNG');
+        $settings['ai_endpoint'] = $endpoint;
+        $settings['ai_model'] = $model;
+        $settings['ai_api_key'] = $key;
+        return $settings;
+    }
+
+    private static function unpack(string $value): array
+    {
+        if (!str_starts_with($value, '{')) return [];
+        $data = json_decode($value, true);
+        return ($data['gentree_ai_version'] ?? null) === 1 && is_string($data['custom'] ?? null) ? $data : [];
+    }
+
+    private static function pack(array $value): string
+    {
+        return json_encode(['gentree_ai_version' => 1] + $value, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
     }
 
     private function text(mixed $value, int $limit, string $label): string

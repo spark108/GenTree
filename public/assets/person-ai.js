@@ -1,5 +1,6 @@
 function setupPersonAi(form, person, identity) {
     const button = $("#fillPersonWithAi");
+    const sourceInput = $("#personAiSource");
     const identityForm = $("#personIdentityForm");
     const identityDialog = $("#personIdentityEdit");
     const textFields = [
@@ -69,7 +70,7 @@ function setupPersonAi(form, person, identity) {
         const requestFields = key ? [key] : fields.filter((field) => isEmpty(field, snapshot.get(field)));
         const revision = identityForm.dataset.aiRevision;
         const targetValue = inDialog ? target.value : null;
-        const sourceUrl = $("#personAiSource").value.trim();
+        const sourceUrl = sourceInput?.value.trim() || "";
         const context = Object.fromEntries(
             ["first_name", "last_name", "patronymic", "maiden_name", "birth_place", "occupation"]
                 .map((name) => [name, read(name)])
@@ -83,7 +84,9 @@ function setupPersonAi(form, person, identity) {
             return;
         }
         if (!context.first_name && !context.last_name && !sourceUrl) {
-            status.textContent = "Укажите имя человека или ссылку на статью Википедии.";
+            status.textContent = sourceInput
+                ? "Укажите имя человека или ссылку на статью Википедии."
+                : "Укажите имя или фамилию человека для поиска.";
             status.classList.add("error");
             return;
         }
@@ -101,7 +104,7 @@ function setupPersonAi(form, person, identity) {
                 }),
             });
             if (inDialog && (!identityDialog.open || identityForm.dataset.aiRevision !== revision)) return;
-            if ($("#personAiSource").value.trim() !== sourceUrl || Object.keys(context).some((field) => (
+            if ((sourceInput?.value.trim() || "") !== sourceUrl || Object.keys(context).some((field) => (
                 field === "birth_date" ? composePartialDate(form, "birth") : read(field)
             ) !== context[field])) {
                 status.textContent = "Данные о человеке изменились. Повторите поиск для обновлённой карточки.";

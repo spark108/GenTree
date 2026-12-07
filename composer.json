@@ -43,6 +43,8 @@
       "php -l src/AiHttp.php",
       "php -l src/AiSettings.php",
       "php -l src/AiSources.php",
+      "php -l src/ChatGptAi.php",
+      "php -l src/ChatGptSettings.php",
       "php -l src/Database.php",
       "php -l src/ExternalHttp.php",
       "php -l src/FamilyRepository.php",

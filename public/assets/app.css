@@ -312,9 +312,28 @@ button { color: inherit; }
 .alathea-settings-form input:focus { border-color: #678071; box-shadow: 0 0 0 3px rgba(80,112,94,.1); }
 .alathea-settings-form input[readonly] { color: #6f736e; background: #f4f2ed; }
 .ai-settings-form { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.ai-settings-form label { font-size: 12px; }
+.ai-settings-tabs { display: flex; gap: 6px; margin-bottom: 20px; border-bottom: 1px solid #ded8cc; }
+.ai-settings-tabs a { padding: 10px 14px; border-bottom: 2px solid transparent; color: var(--forest); font-size: 13px; text-decoration: none; }
+.ai-settings-tabs a[aria-current="page"] { border-color: var(--forest); font-weight: 700; }
+#ai-settings { scroll-margin-top: 100px; }
+.ai-settings-wide { grid-column: 1 / -1; }
+.ai-model-picker { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; gap: 8px 18px; }
+.ai-model-picker label[hidden] { display: none; }
+.ai-model-picker .person-ai-status { margin: 0; }
+.ai-settings-group { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 18px; min-width: 0; margin: 0; padding: 16px; border: 1px solid #ded8cc; border-radius: 10px; }
+.ai-settings-group legend { padding: 0 5px; color: var(--ink); font-weight: 700; font-size: 13px; }
+.ai-settings-group textarea, .ai-settings-form select { width: 100%; min-width: 0; min-height: 42px; padding: 10px 11px; border: 1px solid #d8d1c6; border-radius: 9px; color: var(--ink); background: white; font: inherit; font-size: 13px; }
+.ai-settings-group textarea { resize: vertical; }
+.ai-settings-group .oauth-help { margin: 0; }
 .ai-settings-form .ai-remove-key { display: flex; align-items: center; }
 .ai-settings-form .ai-remove-key input { width: auto; min-height: auto; }
 .ai-settings-form .button { justify-self: start; }
+@media (max-width: 640px) {
+    .ai-settings-group, .ai-model-picker { grid-template-columns: minmax(0, 1fr); }
+    #ai-settings .section-title { flex-wrap: wrap; gap: 8px; }
+    #ai-settings h2 { flex-basis: 100%; }
+}
 .oauth-status { padding: 6px 9px; border-radius: 12px; color: #82534e; background: #f2dfdc; font-size: 9px; font-weight: 700; text-transform: uppercase; }
 .oauth-status.enabled { color: #41634f; background: #dce9df; }
 .oauth-help { margin: 14px 0 0; color: #777a75; font-size: 10px; }
