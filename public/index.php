@@ -6,6 +6,7 @@ use GenTree\Database;
 use GenTree\AccountRepository;
 use GenTree\FamilyRepository;
 use GenTree\PersonIdentityRepository;
+use GenTree\PersonTransfer;
 use GenTree\PasswordAuth;
 use GenTree\TreeRepository;
 use Alathea\Client\AlatheaAuthClient;
@@ -245,6 +246,37 @@ if (str_starts_with($uri, '/api/')) {
     header('Cache-Control: no-store');
 
     try {
+        $treeManagement = str_starts_with($uri, '/api/trees/');
+        if (!$treeManagement) {
+            if (!$treeAvailable) {
+                respond(['error' => 'Дерево не найдено.'], 404);
+            }
+            if ($method !== 'GET' && !$canEditTree && $uri !== '/api/tree-preferences') {
+                respond(['error' => 'Недостаточно прав для изменения данных.'], 403);
+            }
+        }
+
+        if ($method === 'GET' && preg_match('#^/api/person/(\d+)/export$#', $uri, $matches)) {
+            respond((new PersonTransfer($repository))->export((int) $matches[1]));
+        }
+        if (preg_match('#^/api/person(?:/(\d+))?/import$#', $uri, $matches)) {
+            $targetId = isset($matches[1]) ? (int) $matches[1] : null;
+            if ($method === ($targetId === null ? 'POST' : 'PUT')) {
+                if (!$auth->verifyCsrf((string) ($_SERVER['HTTP_X_CSRF_TOKEN'] ?? ''))) {
+                    respond(['error' => 'Сессия устарела. Обновите страницу.'], 403);
+                }
+                $json = file_get_contents('php://input', false, null, 0, PersonTransfer::MAX_JSON_BYTES + 1);
+                if ($json === false) {
+                    throw new InvalidArgumentException('Не удалось прочитать JSON.');
+                }
+                if (strlen($json) > PersonTransfer::MAX_JSON_BYTES) {
+                    respond(['error' => 'Объём JSON превышает 8 МБ.'], 413);
+                }
+                $transfer = new PersonTransfer($repository);
+                respond(['id' => $transfer->import($targetId, $json)], $targetId === null ? 201 : 200);
+            }
+        }
+
         $input = str_contains($_SERVER['CONTENT_TYPE'] ?? '', 'application/json')
             ? (json_decode(file_get_contents('php://input'), true) ?: [])
             : $_POST;
@@ -252,7 +284,7 @@ if (str_starts_with($uri, '/api/')) {
             throw new InvalidArgumentException('Некорректный формат запроса.');
         }
 
-        if (str_starts_with($uri, '/api/trees/')) {
+        if ($treeManagement) {
             if ($method !== 'GET' && !$auth->verifyCsrf((string) ($_SERVER['HTTP_X_CSRF_TOKEN'] ?? ''))) {
                 respond(['error' => 'Сессия устарела. Обновите страницу.'], 403);
             }
@@ -291,13 +323,6 @@ if (str_starts_with($uri, '/api/')) {
                 }
             }
             respond(['error' => 'Маршрут не найден.'], 404);
-        }
-
-        if (!$treeAvailable) {
-            respond(['error' => 'Дерево не найдено.'], 404);
-        }
-        if ($method !== 'GET' && !$canEditTree && $uri !== '/api/tree-preferences') {
-            respond(['error' => 'Недостаточно прав для изменения данных.'], 403);
         }
 
         if ($uri === '/api/tree' && $method === 'GET') {
@@ -695,11 +720,14 @@ function uploadPhoto(FamilyRepository $repository, int $personId): array
                         <button data-filter="deceased" type="button">Память</button>
                         <button data-filter="incomplete" type="button">Нужно дополнить</button>
                     </div>
-                    <select id="peopleSort" aria-label="Сортировка">
-                        <option value="name">По фамилии</option>
-                        <option value="oldest">Сначала старшие</option>
-                        <option value="youngest">Сначала младшие</option>
-                    </select>
+                    <div class="people-list-actions">
+                        <select id="peopleSort" aria-label="Сортировка">
+                            <option value="name">По фамилии</option>
+                            <option value="oldest">Сначала старшие</option>
+                            <option value="youngest">Сначала младшие</option>
+                        </select>
+                        <?php if ($canEditTree): ?><button class="button ghost" type="button" data-person-import>Импорт JSON</button><?php endif; ?>
+                    </div>
                 </div>
                 <div class="people-table-wrap">
                     <table class="people-table">
@@ -723,6 +751,10 @@ function uploadPhoto(FamilyRepository $repository, int $personId): array
                     <label class="button ghost upload-button">Загрузить фото<input id="photoInput" name="photo" type="file" accept="image/jpeg,image/png,image/webp"></label>
                     <small>JPG, PNG или WebP, до 5 МБ. Нажмите на превью, чтобы открыть оригинал.</small>
                     <div class="completion-box"><span>Заполненность профиля</span><strong id="editorCompletion">0%</strong><i><b id="editorCompletionBar"></b></i></div>
+                    <div class="person-transfer-actions">
+                        <button class="button ghost" id="editorPersonExport" type="button" data-person-export hidden>Экспорт JSON</button>
+                        <button class="button ghost" id="editorPersonImport" type="button" data-person-import>Импорт JSON</button>
+                    </div>
                 </aside>
                 <div class="editor-main">
                     <section class="surface form-section">
@@ -1115,6 +1147,46 @@ function uploadPhoto(FamilyRepository $repository, int $personId): array
         <button class="lightbox-close" id="closePhotoLightbox" type="button" aria-label="Закрыть">×</button>
         <img id="fullPhoto" alt="Полная фотография">
     </dialog>
+    <?php if (in_array($route, ['people', 'editor'], true)): ?>
+        <dialog id="personExportDialog" class="tree-settings-dialog person-transfer-dialog" aria-labelledby="personExportHeading">
+            <div class="dialog-head">
+                <h2 id="personExportHeading">Экспорт JSON</h2>
+                <form method="dialog"><button class="icon-button" aria-label="Закрыть">×</button></form>
+            </div>
+            <p class="tree-settings-copy" id="personExportName"></p>
+            <textarea id="personExportText" class="person-transfer-text" aria-label="JSON человека" rows="12" readonly spellcheck="false"></textarea>
+            <div class="dialog-actions">
+                <p class="person-transfer-status" id="personExportStatus" role="status"></p>
+                <button class="button primary" id="copyPersonJson" type="button" autofocus>Скопировать JSON</button>
+            </div>
+        </dialog>
+    <?php endif; ?>
+    <?php if ($canEditTree && in_array($route, ['people', 'editor'], true)): ?>
+        <dialog id="personImportDialog" class="tree-settings-dialog person-transfer-dialog" aria-labelledby="personImportHeading" aria-describedby="personImportSummary">
+            <form id="personImportForm" data-max-bytes="<?= PersonTransfer::MAX_JSON_BYTES ?>">
+                <div class="dialog-head">
+                    <h2 id="personImportHeading">Импорт человека</h2>
+                    <button class="icon-button" type="button" data-close-person-import aria-label="Закрыть">×</button>
+                </div>
+                <p class="tree-settings-copy" id="personImportSummary"></p>
+                <div class="form-grid">
+                    <label class="wide">JSON человека
+                        <textarea class="person-transfer-text" name="person_json" rows="9" spellcheck="false" required autofocus></textarea>
+                    </label>
+                </div>
+                <div class="person-transfer-prompt">
+                    <button class="button ghost" type="button" id="copyPersonPrompt">Скопировать запрос для ИИ</button>
+                    <p class="person-transfer-status" id="personPromptStatus" role="status"></p>
+                    <textarea id="personPromptText" class="person-transfer-text" aria-label="Запрос для ИИ" rows="5" readonly spellcheck="false" hidden></textarea>
+                </div>
+                <p class="form-error" id="personImportError" role="alert" hidden></p>
+                <div class="dialog-actions">
+                    <button class="button ghost" type="button" data-close-person-import>Отмена</button>
+                    <button class="button primary" id="personImportSubmit" type="submit">Импортировать</button>
+                </div>
+            </form>
+        </dialog>
+    <?php endif; ?>
     <?php if ($route === 'editor'): ?>
         <dialog id="personIdentityEdit" class="tree-settings-dialog person-identity-dialog" aria-labelledby="personIdentityEditHeading">
             <form id="personIdentityForm">

@@ -42,6 +42,7 @@
       "php -l src/FamilyRepository.php",
       "php -l src/PartialDate.php",
       "php -l src/PersonIdentityRepository.php",
+      "php -l src/PersonTransfer.php",
       "php -l src/AccountRepository.php",
       "php -l src/TreeRepository.php",
       "php -l src/PasswordAuth.php"

@@ -38,16 +38,16 @@ function treePath(path, id = treeId) {
 }
 
 async function api(path, options = {}) {
-    const request = { ...options };
+    const request = { ...options, headers: { ...options.headers } };
     if (!(request.body instanceof FormData)) {
-        request.headers = { "Content-Type": "application/json", ...(request.headers || {}) };
+        request.headers = { "Content-Type": "application/json", ...request.headers };
     }
-    const usesCsrf = path.startsWith("/api/trees/")
-        || /^\/api\/person(?:$|\/\d+\/(?:alternate-names|titles)(?:\/|$))/.test(path);
+    const usesCsrf = path.startsWith("/api/trees/") || /^\/api\/person(?:\/|$)/.test(path);
     if (usesCsrf && request.method && request.method !== "GET") {
         request.headers["X-CSRF-Token"] = $("#treeAccessForm input[name=csrf_token]").value;
     }
     const response = await fetch(treePath(path), request);
+    if (response.status === 413) throw new Error("Запрос превышает допустимый размер.");
     const payload = await response.json();
     if (!response.ok) throw new Error(payload.error || "Не удалось выполнить запрос.");
     return payload;
@@ -640,6 +640,141 @@ function showPersonIdentity(person) {
     $("#personIdentityView").showModal();
 }
 
+const personAiTemplate = {
+    first_name: "",
+    patronymic: "",
+    last_name: "",
+    maiden_name: "",
+    gender: "other",
+    birth_date: null,
+    birth_place: "",
+    is_deceased: false,
+    death_date: null,
+    death_place: "",
+    burial_place: "",
+    occupation: "",
+    bio: "",
+    alternate_names: [{ name: "", kind: "other" }],
+    titles: [{ name: "", granted_on: null, revoked_on: null, grant_place: "", granted_by: "" }],
+};
+
+function personAiPrompt() {
+    return [
+        "Заполни данные одного человека для GenTree по сведениям, которые я предоставлю. Верни один JSON-объект по образцу ниже.",
+        "Имя и фамилия обязательны. Используй только подтверждённые сведения и ключи из образца. Неизвестный текст оставь пустой строкой, неизвестную дату — null.",
+        "Формат дат — ГГГГ, ГГГГ-ММ или ГГГГ-ММ-ДД. Для gender используй male, female или other. Укажи true в is_deceased, если смерть подтверждена, и false в остальных случаях.",
+        "Допустимые kind для вариантов имени: original (оригинальное написание), nickname (прозвище), pseudonym (псевдоним), former (прежнее имя), other (другой вариант).",
+        "Элементы списков в образце показывают набор полей. При отсутствии сведений используй пустой список. В bio запиши краткую биографию до 500 символов.",
+        "",
+        JSON.stringify(personAiTemplate, null, 2),
+    ].join("\n");
+}
+
+async function copyPersonText(field, status) {
+    try {
+        await navigator.clipboard.writeText(field.value);
+        status.textContent = "Скопировано.";
+    } catch {
+        field.hidden = false;
+        field.focus();
+        field.select();
+        status.textContent = document.execCommand("copy")
+            ? "Скопировано."
+            : "Текст выделен. Чтобы скопировать его, нажмите Ctrl+C или ⌘C.";
+    }
+}
+
+function setupPersonTransfer() {
+    const exportDialog = $("#personExportDialog");
+    if (!exportDialog) return;
+    const exportText = $("#personExportText");
+    const exportStatus = $("#personExportStatus");
+    const importDialog = $("#personImportDialog");
+    let exporting = false;
+
+    document.addEventListener("click", async (event) => {
+        const button = event.target.closest("[data-person-export]");
+        if (!button || exporting || exportDialog.open) return;
+        const person = getPerson(button.dataset.personExport);
+        if (!person) return;
+        exporting = button.disabled = true;
+        try {
+            const data = await api(`/api/person/${person.id}/export`);
+            $("#personExportName").textContent = fullName(person);
+            exportText.value = JSON.stringify(data, null, 2);
+            exportStatus.textContent = "";
+            exportDialog.showModal();
+        } catch (error) {
+            notify(error.message, true);
+        } finally {
+            exporting = button.disabled = false;
+        }
+    });
+    $("#copyPersonJson").addEventListener("click", () => copyPersonText(exportText, exportStatus));
+
+    if (!importDialog) return;
+    const form = $("#personImportForm");
+    const submit = $("#personImportSubmit");
+    const errorMessage = $("#personImportError");
+    const promptText = $("#personPromptText");
+    const promptStatus = $("#personPromptStatus");
+    const closeButtons = $$("[data-close-person-import]", importDialog);
+    let targetId = 0;
+
+    document.addEventListener("click", (event) => {
+        const button = event.target.closest("[data-person-import]");
+        if (!button) return;
+        targetId = Number(button.dataset.personImport) || 0;
+        const person = targetId ? getPerson(targetId) : null;
+        if (targetId && !person) return;
+        form.reset();
+        errorMessage.hidden = promptText.hidden = true;
+        promptStatus.textContent = "";
+        $("#personImportHeading").textContent = person ? "Замена данных" : "Импорт человека";
+        $("#personImportSummary").textContent = person
+            ? `Текстовые данные карточки «${fullName(person)}» будут заменены. Пропущенные поля очистятся.`
+            : "Из JSON будет создана новая карточка в выбранном дереве.";
+        submit.textContent = person ? "Заменить данные" : "Импортировать";
+        submit.classList.toggle("danger-button", Boolean(person));
+        submit.classList.toggle("primary", !person);
+        importDialog.showModal();
+    });
+    $("#copyPersonPrompt").addEventListener("click", () => {
+        promptText.value = personAiPrompt();
+        copyPersonText(promptText, promptStatus);
+    });
+    closeButtons.forEach((button) => button.addEventListener("click", () => importDialog.close()));
+    importDialog.addEventListener("cancel", (event) => {
+        if (submit.disabled) event.preventDefault();
+    });
+    form.elements.person_json.addEventListener("input", () => { errorMessage.hidden = true; });
+    form.addEventListener("submit", async (event) => {
+        event.preventDefault();
+        if (submit.disabled) return;
+        const json = form.elements.person_json.value.trim();
+        submit.disabled = true;
+        closeButtons.forEach((button) => { button.disabled = true; });
+        errorMessage.hidden = true;
+        try {
+            if (!json) throw new Error("Вставьте JSON с данными человека.");
+            if (new Blob([json]).size > Number(form.dataset.maxBytes)) {
+                throw new Error("Объём JSON превышает 8 МБ.");
+            }
+            const saved = await api(targetId ? `/api/person/${targetId}/import` : "/api/person/import", {
+                method: targetId ? "PUT" : "POST",
+                headers: { "Content-Type": "text/plain; charset=utf-8" },
+                body: json,
+            });
+            location.href = treePath(`/people/${saved.id}/edit?imported=1`);
+        } catch (error) {
+            errorMessage.textContent = error.message;
+            errorMessage.hidden = false;
+            submit.disabled = false;
+            closeButtons.forEach((button) => { button.disabled = false; });
+        }
+    });
+}
+
 function renderPeople() {
     const query = ($("#peopleSearch")?.value || "").trim().toLocaleLowerCase("ru");
     const sort = $("#peopleSort")?.value || "name";
@@ -684,9 +819,9 @@ function renderPeople() {
         const editorActions = canEditArchive()
             ? `<a href="${treePath(`/people/${person.id}/edit`)}" aria-label="Редактировать ${escapeHtml(fullName(person))}">✎</a><button type="button" data-delete="${person.id}" aria-label="Удалить ${escapeHtml(fullName(person))}">×</button>`
             : "";
-        const actions = identityButton || editorActions
-            ? `<div class="row-actions">${identityButton}${editorActions}</div>`
-            : `<span class="reader-mark">Только чтение</span>`;
+        const exportButton = `<button class="person-export-button" type="button" data-person-export="${person.id}" title="Экспорт JSON" aria-label="Экспорт JSON">JSON</button>`;
+        const readerMark = identityButton || editorActions ? "" : '<span class="reader-mark">Только чтение</span>';
+        const actions = `<div class="row-actions">${readerMark}${identityButton}${exportButton}${editorActions}</div>`;
         return `
             <tr>
                 <td>${personCell}</td>
@@ -1107,6 +1242,12 @@ function setupEditor() {
     if (person && deleteButton) {
         deleteButton.hidden = false;
         deleteButton.addEventListener("click", () => askDelete(person.id));
+    }
+    if (person) {
+        const exportButton = $("#editorPersonExport");
+        exportButton.hidden = false;
+        exportButton.dataset.personExport = person.id;
+        $("#editorPersonImport").dataset.personImport = person.id;
     }
 
     const sortedPeople = state.people
@@ -3002,6 +3143,7 @@ function createTreeCard(person, options = {}) {
 async function init() {
     setupMenu();
     setupTreeSwitcher();
+    setupPersonTransfer();
     setupConfirmDialog();
     setupParentChooser();
     setupSpouseChooser();
@@ -3016,6 +3158,7 @@ async function init() {
         const notice = new URLSearchParams(location.search);
         if (notice.has("saved")) notify("Изменения сохранены");
         if (notice.has("deleted")) notify("Запись и семейные связи удалены");
+        if (notice.has("imported")) notify("Данные человека импортированы");
         if (notice.has("tree_deleted")) {
             notify("Дерево удалено");
             notice.delete("tree_deleted");

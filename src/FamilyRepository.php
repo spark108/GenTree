@@ -9,10 +9,11 @@ use PDO;
 
 final class FamilyRepository
 {
-    private const PERSON_FIELDS = [
+    private const PERSON_TEXT_FIELDS = [
         'first_name', 'patronymic', 'last_name', 'maiden_name', 'gender', 'birth_date',
-        'death_date', 'is_deceased', 'birth_place', 'death_place', 'burial_place', 'occupation', 'bio', 'accent',
+        'death_date', 'is_deceased', 'birth_place', 'death_place', 'burial_place', 'occupation', 'bio',
     ];
+    private const PERSON_FIELDS = [...self::PERSON_TEXT_FIELDS, 'accent'];
     private readonly PersonIdentityRepository $identity;
 
     public function __construct(private readonly PDO $pdo, private readonly int $treeId = TreeRepository::MAIN_ID)
@@ -180,15 +181,7 @@ final class FamilyRepository
         $data = $this->validatePerson($input);
         $this->pdo->beginTransaction();
         try {
-            $statement = $this->pdo->prepare(
-                'INSERT INTO persons
-                 (tree_id, first_name, patronymic, last_name, maiden_name, gender, birth_date, death_date,
-                  is_deceased, birth_place, death_place, burial_place, occupation, bio, accent)
-                 VALUES (:tree_id, :first_name, :patronymic, :last_name, :maiden_name, :gender, :birth_date, :death_date,
-                         :is_deceased, :birth_place, :death_place, :burial_place, :occupation, :bio, :accent)'
-            );
-            $statement->execute($data + ['tree_id' => $this->treeId]);
-            $id = (int) $this->pdo->lastInsertId();
+            $id = $this->insertPerson($data);
             $this->identity->addForNewPerson($id, $input);
 
             foreach ($input['parent_ids'] ?? [] as $parentId) {
@@ -217,22 +210,10 @@ final class FamilyRepository
             array_intersect_key($input, array_flip(self::PERSON_FIELDS))
         );
         $data = $this->validatePerson($merged);
-        $data['id'] = $id;
 
         $this->pdo->beginTransaction();
         try {
-            $statement = $this->pdo->prepare(
-                'UPDATE persons SET
-                 first_name = :first_name, patronymic = :patronymic, last_name = :last_name,
-                 maiden_name = :maiden_name, gender = :gender, birth_date = :birth_date,
-                 death_date = :death_date, is_deceased = :is_deceased,
-                 birth_place = :birth_place, death_place = :death_place, burial_place = :burial_place,
-                 occupation = :occupation, bio = :bio,
-                 accent = :accent,
-                 updated_at = CURRENT_TIMESTAMP
-                 WHERE id = :id AND tree_id = :tree_id'
-            );
-            $statement->execute($data + ['tree_id' => $this->treeId]);
+            $this->writePerson($id, $data);
 
             if (array_key_exists('parent_ids', $input)) {
                 $deleteParents = $this->pdo->prepare(
@@ -276,6 +257,80 @@ final class FamilyRepository
             $this->pdo->rollBack();
             throw $exception;
         }
+    }
+
+    public function personSnapshot(int $id): array
+    {
+        $person = $this->findPersonWithIdentity($id);
+        $person['is_deceased'] = (bool) $person['is_deceased'];
+        return array_intersect_key($person, array_flip(self::PERSON_TEXT_FIELDS)) + [
+            'alternate_names' => array_map(
+                static fn (array $entry): array => array_diff_key($entry, ['id' => true]),
+                $person['alternate_names']
+            ),
+            'titles' => array_map(
+                static fn (array $entry): array => array_diff_key($entry, ['id' => true]),
+                $person['titles']
+            ),
+        ];
+    }
+
+    public function restorePerson(?int $id, array $snapshot): int
+    {
+        $input = array_intersect_key($snapshot, array_flip(self::PERSON_TEXT_FIELDS));
+        foreach ($input as $field => $value) {
+            $valid = $value === null || ($field === 'is_deceased'
+                ? in_array($value, [0, 1, false, true], true)
+                : is_string($value));
+            if (!$valid) {
+                throw new InvalidArgumentException("Некорректное значение поля «{$field}» в JSON.");
+            }
+        }
+        $identity = ['alternate_names' => $snapshot['alternate_names'] ?? [], 'titles' => $snapshot['titles'] ?? []];
+
+        $this->pdo->beginTransaction();
+        try {
+            if ($id === null) {
+                $id = $this->insertPerson($this->validatePerson($input));
+                $this->identity->addForNewPerson($id, $identity);
+            } else {
+                $previous = $this->findPerson($id);
+                $this->writePerson($id, $this->validatePerson($input + ['accent' => $previous['accent']]));
+                $this->identity->replaceForPerson($id, $identity);
+            }
+            $this->pdo->commit();
+            return $id;
+        } catch (\Throwable $exception) {
+            $this->pdo->rollBack();
+            throw $exception;
+        }
+    }
+
+    private function insertPerson(array $data): int
+    {
+        $statement = $this->pdo->prepare(
+            'INSERT INTO persons
+             (tree_id, first_name, patronymic, last_name, maiden_name, gender, birth_date, death_date,
+              is_deceased, birth_place, death_place, burial_place, occupation, bio, accent)
+             VALUES (:tree_id, :first_name, :patronymic, :last_name, :maiden_name, :gender, :birth_date, :death_date,
+                     :is_deceased, :birth_place, :death_place, :burial_place, :occupation, :bio, :accent)'
+        );
+        $statement->execute($data + ['tree_id' => $this->treeId]);
+        return (int) $this->pdo->lastInsertId();
+    }
+
+    private function writePerson(int $id, array $data): void
+    {
+        $statement = $this->pdo->prepare(
+            'UPDATE persons SET
+             first_name = :first_name, patronymic = :patronymic, last_name = :last_name,
+             maiden_name = :maiden_name, gender = :gender, birth_date = :birth_date,
+             death_date = :death_date, is_deceased = :is_deceased,
+             birth_place = :birth_place, death_place = :death_place, burial_place = :burial_place,
+             occupation = :occupation, bio = :bio, accent = :accent, updated_at = CURRENT_TIMESTAMP
+             WHERE id = :id AND tree_id = :tree_id'
+        );
+        $statement->execute($data + ['id' => $id, 'tree_id' => $this->treeId]);
     }
 
     public function deletePerson(int $id): void

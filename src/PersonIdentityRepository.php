@@ -66,6 +66,17 @@ final class PersonIdentityRepository
         }
     }
 
+    public function replaceForPerson(int $personId, array $input): void
+    {
+        foreach (self::TABLES as $table) {
+            $statement = $this->pdo->prepare(
+                "DELETE FROM {$table} WHERE person_id = (SELECT id FROM persons WHERE id = ? AND tree_id = ?)"
+            );
+            $statement->execute([$personId, $this->treeId]);
+        }
+        $this->addForNewPerson($personId, $input);
+    }
+
     public function create(int $personId, string $collection, array $input): array
     {
         $table = self::TABLES[$collection];
