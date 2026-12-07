@@ -49,7 +49,7 @@ final class PersonIdentityRepository
         return array_values($peopleById);
     }
 
-    public function addForNewPerson(int $personId, array $input): void
+    public function addEntries(int $personId, array $input): void
     {
         foreach (array_keys(self::TABLES) as $collection) {
             if (!array_key_exists($collection, $input)) continue;
@@ -74,7 +74,7 @@ final class PersonIdentityRepository
             );
             $statement->execute([$personId, $this->treeId]);
         }
-        $this->addForNewPerson($personId, $input);
+        $this->addEntries($personId, $input);
     }
 
     public function create(int $personId, string $collection, array $input): array

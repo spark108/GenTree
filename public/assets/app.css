@@ -309,6 +309,10 @@ button { color: inherit; }
 .alathea-settings-form input { width: 100%; min-height: 42px; padding: 10px 11px; border: 1px solid #d8d1c6; border-radius: 9px; color: var(--ink); background: white; outline: none; }
 .alathea-settings-form input:focus { border-color: #678071; box-shadow: 0 0 0 3px rgba(80,112,94,.1); }
 .alathea-settings-form input[readonly] { color: #6f736e; background: #f4f2ed; }
+.ai-settings-form { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.ai-settings-form .ai-remove-key { display: flex; align-items: center; }
+.ai-settings-form .ai-remove-key input { width: auto; min-height: auto; }
+.ai-settings-form .button { justify-self: start; }
 .oauth-status { padding: 6px 9px; border-radius: 12px; color: #82534e; background: #f2dfdc; font-size: 9px; font-weight: 700; text-transform: uppercase; }
 .oauth-status.enabled { color: #41634f; background: #dce9df; }
 .oauth-help { margin: 14px 0 0; color: #777a75; font-size: 10px; }
@@ -828,6 +832,16 @@ dialog::backdrop { background: rgba(35,43,37,.42); backdrop-filter: blur(4px); }
 .person-transfer-status:empty { display: none; }
 .person-transfer-prompt { display: grid; gap: 6px; justify-items: start; margin-top: 12px; }
 .person-transfer-prompt .button { min-height: 38px; font-size: 11px; }
+.person-ai-panel > .button { max-width: 100%; height: auto; padding-block: 8px; white-space: normal; }
+.person-ai-panel > .button:disabled { opacity: .62; cursor: default; }
+.person-ai-source { display: grid; gap: 6px; max-width: 540px; margin-top: 16px; font-size: 11px; font-weight: 700; }
+.person-ai-source small { color: #676c66; font-weight: 400; }
+.person-ai-source input { min-width: 0; min-height: 40px; padding: 8px 11px; border: 1px solid #d8d1c6; border-radius: 9px; background: white; color: var(--ink); }
+.person-ai-status, .person-ai-sources { margin: 9px 0 0; color: #676c66; font-size: 11px; overflow-wrap: anywhere; }
+.person-ai-status.error { color: #a24740; }
+.person-ai-status:empty, .person-ai-sources:empty { display: none; }
+.person-ai-sources { padding-left: 17px; }
+.person-ai-sources a { color: var(--forest); }
 
 .toast { position: fixed; left: 50%; bottom: 25px; z-index: 80; padding: 11px 16px; border-radius: 10px; color: white; background: var(--forest); opacity: 0; transform: translate(-50%, 12px); pointer-events: none; transition: .25s; font-size: 12px; }
 .toast.error { background: #9a514a; }

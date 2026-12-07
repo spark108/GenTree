@@ -1127,6 +1127,7 @@ function setupIdentityEditor(person) {
     const closeButtons = $$("[data-close-identity-edit]", dialog);
     let collection;
     let index;
+    let aiRevision = 0;
 
     function render(key) {
         $(identityLists[key].empty).hidden = entries[key].length > 0;
@@ -1139,6 +1140,9 @@ function setupIdentityEditor(person) {
         const entry = entries[key][entryIndex];
         const fields = identityLists[key];
         form.reset();
+        form.dataset.aiRevision = String(++aiRevision);
+        $("#identityAiStatus")?.replaceChildren();
+        $("#identityAiSources")?.replaceChildren();
         $("#personIdentityEditHeading").textContent = entry ? fields.edit : fields.add;
         $("#identityNameLabel").textContent = fields.label;
         $("#personNameFields").hidden = $("#personNameFields").disabled = key !== "alternate_names";
@@ -1168,7 +1172,7 @@ function setupIdentityEditor(person) {
             }
 
             let saved = payload;
-            if (person) {
+            if (person && (!existing || existing.id)) {
                 const endpoint = `/api/person/${person.id}/${fields.endpoint}${existing ? `/${existing.id}` : ""}`;
                 saved = await api(endpoint, deleting
                     ? { method: "DELETE" }
@@ -1181,6 +1185,8 @@ function setupIdentityEditor(person) {
 
             dialog.close();
             render(collection);
+            $("#personIdentityDraftHint").hidden = Boolean(person)
+                && !Object.values(entries).some((items) => items.some((item) => !item.id));
             const editButton = $(`[data-identity-index="${index ?? entries[collection].length - 1}"]`, $(fields.editor));
             (editButton || $(`[data-add-identity="${collection}"]`)).focus();
         } catch (error) {
@@ -1211,7 +1217,16 @@ function setupIdentityEditor(person) {
         saveEntry();
     });
     remove.addEventListener("click", () => saveEntry(true));
-    return entries;
+    return {
+        entries,
+        addSuggestions(key, suggestions) {
+            if (!suggestions.length || entries[key].length) return false;
+            entries[key].push(...suggestions);
+            render(key);
+            $("#personIdentityDraftHint").hidden = false;
+            return true;
+        },
+    };
 }
 
 function validateTitleDates(granted, revoked) {
@@ -1370,7 +1385,8 @@ function setupEditor() {
     });
     setupPhotoTools(person, form);
     const identity = setupIdentityEditor(person);
-    form.addEventListener("submit", (event) => saveEditor(event, person, identity));
+    if ($(".person-ai-panel").dataset.aiEnabled === "1") setupPersonAi(form, person, identity);
+    form.addEventListener("submit", (event) => saveEditor(event, person, identity.entries));
     updateEditorCompletion(form, person);
 }
 
@@ -1606,7 +1622,10 @@ async function saveEditor(event, person, identity) {
     const form = event.currentTarget;
     const data = Object.fromEntries(new FormData(form).entries());
     delete data.photo;
-    if (!person) Object.assign(data, identity);
+    for (const [key, items] of Object.entries(identity)) {
+        const draft = items.filter((item) => !item.id);
+        if (!person || draft.length) data[key] = draft;
+    }
     data.is_deceased = form.elements.is_deceased.checked ? 1 : 0;
     data.death_place = form.elements.is_deceased.checked ? form.elements.death_place.value : "";
     data.burial_place = form.elements.is_deceased.checked ? form.elements.burial_place.value : "";

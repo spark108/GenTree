@@ -182,7 +182,7 @@ final class FamilyRepository
         $this->pdo->beginTransaction();
         try {
             $id = $this->insertPerson($data);
-            $this->identity->addForNewPerson($id, $input);
+            $this->identity->addEntries($id, $input);
 
             foreach ($input['parent_ids'] ?? [] as $parentId) {
                 $this->createRelationshipInternal('parent', (int) $parentId, $id);
@@ -214,6 +214,7 @@ final class FamilyRepository
         $this->pdo->beginTransaction();
         try {
             $this->writePerson($id, $data);
+            $this->identity->addEntries($id, $input);
 
             if (array_key_exists('parent_ids', $input)) {
                 $deleteParents = $this->pdo->prepare(
@@ -292,7 +293,7 @@ final class FamilyRepository
         try {
             if ($id === null) {
                 $id = $this->insertPerson($this->validatePerson($input));
-                $this->identity->addForNewPerson($id, $identity);
+                $this->identity->addEntries($id, $identity);
             } else {
                 $previous = $this->findPerson($id);
                 $this->writePerson($id, $this->validatePerson($input + ['accent' => $previous['accent']]));

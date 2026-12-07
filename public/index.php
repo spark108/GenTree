@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 use GenTree\Database;
 use GenTree\AccountRepository;
+use GenTree\AiSettings;
 use GenTree\FamilyRepository;
 use GenTree\PersonIdentityRepository;
+use GenTree\PersonAi;
 use GenTree\PersonTransfer;
 use GenTree\PasswordAuth;
 use GenTree\TreeRepository;
@@ -145,6 +147,7 @@ $canEditTree = $activeTree['can_edit'];
 $accountTreeId = $treeAvailable && $auth->isAdmin() && ($treeId === TreeRepository::MAIN_ID || $activeTree['can_manage'])
     ? $treeId : null;
 $repository = new FamilyRepository($database->pdo(), $treeId);
+$aiSettings = new AiSettings($database->pdo());
 $treeUrl = static fn (string $path, ?int $id = null): string =>
     $path . (str_contains($path, '?') ? '&' : '?') . 'tree=' . ($id ?? $treeId);
 
@@ -230,6 +233,9 @@ if (in_array($uri, ['/settings', '/accounts'], true) && $treeAvailable) {
             } elseif ($action === 'update_alathea') {
                 $accountRepository->updateAlatheaSettings($_POST);
                 $_SESSION['account_success'] = 'Настройки входа через Alathea сохранены.';
+            } elseif ($action === 'update_ai') {
+                $aiSettings->save($_POST);
+                $_SESSION['account_success'] = 'Настройки ИИ сохранены.';
             } else {
                 throw new InvalidArgumentException('Неизвестное действие.');
             }
@@ -344,6 +350,21 @@ if (str_starts_with($uri, '/api/')) {
         if ($uri === '/api/tree-settings' && $method === 'PUT') {
             respond($repository->updateTreeSettings($input));
         }
+        if ($uri === '/api/person/ai-fill' && $method === 'POST') {
+            if (!$auth->verifyCsrf((string) ($_SERVER['HTTP_X_CSRF_TOKEN'] ?? ''))) {
+                respond(['error' => 'Сессия устарела. Обновите страницу.'], 403);
+            }
+            $config = $aiSettings->load();
+            if (!AiSettings::enabled($config)) {
+                respond(['error' => 'Настройте API ИИ в разделе «Настройки».'], 503);
+            }
+            session_write_close();
+            try {
+                respond((new PersonAi())->suggest($config, $input));
+            } catch (RuntimeException $exception) {
+                respond(['error' => $exception->getMessage()], 502);
+            }
+        }
         if ($uri === '/api/tree-preferences' && $method === 'PUT') {
             respond($accountRepository->updateTreePreferences($accountId, $input));
         }
@@ -385,6 +406,10 @@ if (str_starts_with($uri, '/api/')) {
         if (preg_match('#^/api/person/(\d+)$#', $uri, $matches)) {
             $id = (int) $matches[1];
             if ($method === 'PUT') {
+                if ((array_key_exists('alternate_names', $input) || array_key_exists('titles', $input))
+                    && !$auth->verifyCsrf((string) ($_SERVER['HTTP_X_CSRF_TOKEN'] ?? ''))) {
+                    respond(['error' => 'Сессия устарела. Обновите страницу.'], 403);
+                }
                 respond($repository->updatePerson($id, $input));
             }
             if ($method === 'DELETE') {
@@ -739,6 +764,7 @@ function uploadPhoto(FamilyRepository $repository, int $personId): array
             </section>
         </main>
     <?php elseif ($route === 'editor'): ?>
+        <?php $aiEnabled = AiSettings::enabled($aiSettings->load()); ?>
         <main class="page-shell editor-shell">
             <div class="breadcrumbs"><a href="<?= htmlspecialchars($treeUrl('/people')) ?>">Люди</a><span>›</span><span id="editorCrumb">Редактор</span></div>
             <section class="page-heading compact-heading editor-heading">
@@ -757,6 +783,19 @@ function uploadPhoto(FamilyRepository $repository, int $personId): array
                     </div>
                 </aside>
                 <div class="editor-main">
+                    <section class="surface form-section person-ai-panel" aria-label="Заполнение через ИИ" data-ai-enabled="<?= $aiEnabled ? '1' : '0' ?>">
+                        <button class="button ghost" id="fillPersonWithAi" type="button"<?= $aiEnabled ? '' : ' disabled' ?>>Заполнить пустые поля через ИИ</button>
+                        <?php if ($aiEnabled): ?>
+                            <p class="person-identity-hint">Нажмите <kbd>Ctrl+G</kbd> в поле, чтобы заполнить его по открытым источникам.</p>
+                            <label class="person-ai-source">Статья Википедии <small>необязательно</small>
+                                <input id="personAiSource" inputmode="url" maxlength="2048" placeholder="https://ru.wikipedia.org/wiki/…">
+                            </label>
+                            <p class="person-ai-status" id="personAiStatus" role="status" aria-live="polite"></p>
+                            <ul class="person-ai-sources" id="personAiSources" aria-label="Источники"></ul>
+                        <?php else: ?>
+                            <p class="person-identity-hint">Для заполнения полей подключите API ИИ в разделе «Настройки».</p>
+                        <?php endif; ?>
+                    </section>
                     <section class="surface form-section">
                         <div class="section-title"><div><p class="eyebrow">Основное</p><h2>Личные данные</h2></div></div>
                         <div class="form-grid">
@@ -902,6 +941,7 @@ function uploadPhoto(FamilyRepository $repository, int $personId): array
             $settingsUrl = htmlspecialchars($treeUrl('/settings'));
             $alatheaConfig = $accountRepository->alatheaSettings();
             $alatheaCallback = alatheaCallbackUrl();
+            $aiConfig = $aiSettings->load();
             $roleLabels = ['admin' => 'Администратор', 'editor' => 'Редактор', 'reader' => 'Читатель'];
             $personOptions = static function (?int $selectedId) use ($peopleForAccounts): string {
                 $html = '<option value="">Не привязан</option>';
@@ -939,6 +979,33 @@ function uploadPhoto(FamilyRepository $repository, int $personId): array
                     <button class="button primary" type="submit">Сохранить</button>
                 </form>
                 <p class="oauth-help">Новые пользователи Alathea создаются автоматически с ролью «Читатель». Чтобы отключить внешний вход, очистите ClientID.</p>
+            </section>
+            <section class="surface alathea-settings">
+                <div class="section-title">
+                    <h2>ИИ для заполнения карточек</h2>
+                    <span class="oauth-status<?= AiSettings::enabled($aiConfig) ? ' enabled' : '' ?>"><?= AiSettings::enabled($aiConfig) ? 'Настроен' : 'Не настроен' ?></span>
+                </div>
+                <form class="alathea-settings-form ai-settings-form" method="post" action="<?= $settingsUrl ?>">
+                    <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($auth->csrfToken(), ENT_QUOTES, 'UTF-8') ?>">
+                    <input type="hidden" name="action" value="update_ai">
+                    <label>Адрес OpenAI-совместимого API
+                        <input name="ai_endpoint" type="url" maxlength="2048" value="<?= htmlspecialchars($aiConfig['ai_endpoint']) ?>" placeholder="http://127.0.0.1:11434/v1" autocomplete="off">
+                    </label>
+                    <label>Название модели
+                        <input name="ai_model" maxlength="200" value="<?= htmlspecialchars($aiConfig['ai_model']) ?>" placeholder="qwen3.5:4b" autocomplete="off">
+                    </label>
+                    <label>Ключ API
+                        <input name="ai_api_key" type="password" maxlength="2048" autocomplete="new-password" placeholder="<?= $aiConfig['ai_api_key'] !== '' ? 'Ключ сохранён' : 'Для Ollama можно оставить пустым' ?>">
+                    </label>
+                    <label>Адрес SearXNG <small>необязательно</small>
+                        <input name="ai_search_url" type="url" maxlength="2048" value="<?= htmlspecialchars($aiConfig['ai_search_url']) ?>" placeholder="https://search.example.org" autocomplete="off">
+                    </label>
+                    <?php if ($aiConfig['ai_api_key'] !== ''): ?>
+                        <label class="ai-remove-key"><input type="checkbox" name="ai_remove_key" value="1"> Удалить сохранённый ключ</label>
+                    <?php endif; ?>
+                    <button class="button primary" type="submit">Сохранить</button>
+                </form>
+                <p class="oauth-help">По умолчанию GenTree ищет в Википедии. Для поиска по другим сайтам укажите сервер SearXNG с поддержкой JSON.</p>
             </section>
             <?php if ($archiveDefaults !== null): ?>
             <section class="surface archive-defaults">
@@ -1221,6 +1288,10 @@ function uploadPhoto(FamilyRepository $repository, int $personId): array
                     <label>Место присвоения<input name="grant_place" maxlength="160"></label>
                     <label>Кем присвоен<input name="granted_by" maxlength="160"></label>
                 </fieldset>
+                <?php if ($aiEnabled): ?>
+                    <p class="person-ai-status" id="identityAiStatus" role="status" aria-live="polite"></p>
+                    <ul class="person-ai-sources" id="identityAiSources" aria-label="Источники"></ul>
+                <?php endif; ?>
                 <p class="form-error" id="personIdentityError" role="alert" hidden></p>
                 <div class="dialog-actions person-identity-actions">
                     <button class="button ghost person-identity-delete" id="deleteIdentityEntry" type="button" hidden>Удалить</button>
@@ -1289,6 +1360,9 @@ function uploadPhoto(FamilyRepository $repository, int $personId): array
         </form>
     </dialog>
     <div class="toast" id="toast" role="status"></div>
+    <?php if ($route === 'editor' && $aiEnabled): ?>
+        <script src="/assets/person-ai.js?v=<?= (int) filemtime(__DIR__ . '/assets/person-ai.js') ?>" defer></script>
+    <?php endif; ?>
     <script src="/assets/app.js?v=<?= (int) filemtime(__DIR__ . '/assets/app.js') ?>" defer></script>
 </body>
 </html>
