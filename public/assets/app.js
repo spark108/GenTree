@@ -821,7 +821,10 @@ function renderPeople() {
             : "";
         const exportButton = `<button class="person-export-button" type="button" data-person-export="${person.id}" title="Экспорт JSON" aria-label="Экспорт JSON">JSON</button>`;
         const readerMark = identityButton || editorActions ? "" : '<span class="reader-mark">Только чтение</span>';
-        const actions = `<div class="row-actions">${readerMark}${identityButton}${exportButton}${editorActions}</div>`;
+        const immichButton = $("#immichGallery")
+            ? `<button class="identity-details-button" type="button" data-immich-person="${person.id}">Фото в Immich</button>`
+            : "";
+        const actions = `<div class="row-actions">${readerMark}${identityButton}${immichButton}${exportButton}${editorActions}</div>`;
         return `
             <tr>
                 <td>${personCell}</td>
@@ -856,6 +859,7 @@ function setupPeople() {
         const button = event.target.closest("[data-show-person-identity]");
         if (button) showPersonIdentity(getPerson(button.dataset.showPersonIdentity));
     });
+    if ($("#immichGallery")) setupImmichGallery();
     renderPeople();
 }
 
@@ -1383,7 +1387,8 @@ function setupEditor() {
         renderPhotoPreview(previewPerson, state.pendingPhotoCropped);
         updateEditorCompletion(form, person);
     });
-    setupPhotoTools(person, form);
+    const openPhotoCrop = setupPhotoTools(person, form);
+    if ($("#immichGallery")) setupImmichGallery(form, openPhotoCrop);
     const identity = setupIdentityEditor(person);
     if ($(".person-ai-panel").dataset.aiEnabled === "1") setupPersonAi(form, person, identity);
     form.addEventListener("submit", (event) => saveEditor(event, person, identity.entries));
@@ -1455,51 +1460,51 @@ function setupPhotoTools(person, form) {
         if (state.photoCrop?.sourceUrl) URL.revokeObjectURL(state.photoCrop.sourceUrl);
         input.value = "";
         state.photoCrop = null;
-        state.pendingPhotoOriginal = null;
-        state.pendingPhotoCropped = null;
-        if (state.pendingPhotoOriginalUrl) URL.revokeObjectURL(state.pendingPhotoOriginalUrl);
-        state.pendingPhotoOriginalUrl = "";
         dialog.close();
-        renderPhotoPreview(person || {
-            first_name: form.elements.first_name.value,
-            last_name: form.elements.last_name.value,
-            accent: form.elements.accent.value,
-        });
     };
 
-    input.addEventListener("change", () => {
-        const file = input.files[0];
-        if (!file) return;
+    const openPhotoCrop = async (file, beforeOpen) => {
         if (file.size > 5 * 1024 * 1024 || !["image/jpeg", "image/png", "image/webp"].includes(file.type)) {
-            input.value = "";
-            $("#editorError").textContent = "Выберите JPG, PNG или WebP размером до 5 МБ.";
-            return;
+            throw new Error("Выберите JPG, PNG или WebP размером до 5 МБ.");
         }
         const image = new Image();
         const sourceUrl = URL.createObjectURL(file);
-        image.onload = () => {
-            state.photoCrop = {
-                file,
-                image,
-                sourceUrl,
-                baseScale: Math.max(canvas.width / image.naturalWidth, canvas.height / image.naturalHeight),
-                zoom: 1,
-                offsetX: 0,
-                offsetY: 0,
-                pointerId: null,
-                lastX: 0,
-                lastY: 0,
-            };
-            zoomInput.value = "1";
-            drawCrop();
-            dialog.showModal();
-        };
-        image.onerror = () => {
-            URL.revokeObjectURL(sourceUrl);
-            input.value = "";
-            $("#editorError").textContent = "Не удалось прочитать фотографию.";
-        };
         image.src = sourceUrl;
+        try {
+            await image.decode();
+        } catch {
+            URL.revokeObjectURL(sourceUrl);
+            throw new Error("Не удалось прочитать фотографию.");
+        }
+        if (beforeOpen && beforeOpen() === false) {
+            URL.revokeObjectURL(sourceUrl);
+            return;
+        }
+        state.photoCrop = {
+            file,
+            image,
+            sourceUrl,
+            baseScale: Math.max(canvas.width / image.naturalWidth, canvas.height / image.naturalHeight),
+            zoom: 1,
+            offsetX: 0,
+            offsetY: 0,
+            pointerId: null,
+            lastX: 0,
+            lastY: 0,
+        };
+        zoomInput.value = "1";
+        drawCrop();
+        dialog.showModal();
+    };
+    input.addEventListener("change", async () => {
+        const file = input.files[0];
+        if (!file) return;
+        try {
+            await openPhotoCrop(file);
+        } catch (error) {
+            input.value = "";
+            $("#editorError").textContent = error.message;
+        }
     });
 
     zoomInput.addEventListener("input", () => {
@@ -1578,6 +1583,7 @@ function setupPhotoTools(person, form) {
     $("#photoLightbox").addEventListener("click", (event) => {
         if (event.target === $("#photoLightbox")) $("#photoLightbox").close();
     });
+    return openPhotoCrop;
 }
 
 function canvasBlob(canvas, type, quality) {

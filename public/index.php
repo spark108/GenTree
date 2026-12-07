@@ -6,6 +6,8 @@ use GenTree\Database;
 use GenTree\AccountRepository;
 use GenTree\AiSettings;
 use GenTree\FamilyRepository;
+use GenTree\ImmichClient;
+use GenTree\ImmichSettings;
 use GenTree\PersonIdentityRepository;
 use GenTree\PersonAi;
 use GenTree\PersonTransfer;
@@ -148,6 +150,7 @@ $accountTreeId = $treeAvailable && $auth->isAdmin() && ($treeId === TreeReposito
     ? $treeId : null;
 $repository = new FamilyRepository($database->pdo(), $treeId);
 $aiSettings = new AiSettings($database->pdo());
+$immichSettings = new ImmichSettings($database->pdo());
 $treeUrl = static fn (string $path, ?int $id = null): string =>
     $path . (str_contains($path, '?') ? '&' : '?') . 'tree=' . ($id ?? $treeId);
 
@@ -193,6 +196,20 @@ if ($uri === '/change-password' && $method === 'POST' && $treeAvailable) {
         }
     } catch (InvalidArgumentException | RuntimeException $exception) {
         $passwordChangeError = $exception->getMessage();
+    }
+}
+
+$immichError = '';
+if ($uri === '/immich' && $method === 'POST' && $treeAvailable) {
+    try {
+        if (!$auth->verifyCsrf((string) ($_POST['csrf_token'] ?? ''))) {
+            throw new InvalidArgumentException('Сессия устарела. Повторите попытку.');
+        }
+        $immichSettings->save($accountId, $auth->isAdmin(), $_POST);
+        header('Location: ' . $treeUrl('/immich?saved=1'));
+        exit;
+    } catch (InvalidArgumentException $exception) {
+        $immichError = $exception->getMessage();
     }
 }
 
@@ -260,6 +277,33 @@ if (str_starts_with($uri, '/api/')) {
             if ($method !== 'GET' && !$canEditTree && $uri !== '/api/tree-preferences') {
                 respond(['error' => 'Недостаточно прав для изменения данных.'], 403);
             }
+        }
+
+        if (str_starts_with($uri, '/api/immich/') && $method === 'GET') {
+            $config = $immichSettings->load($accountId);
+            if ($config['key'] === '') {
+                respond(['error' => 'Подключите свой ключ API в разделе Immich.'], 403);
+            }
+            session_write_close();
+            $immich = new ImmichClient($config['url'], $config['key']);
+            try {
+                if ($uri === '/api/immich/people') {
+                    respond($immich->people($_GET['name'] ?? null));
+                }
+                if ($uri === '/api/immich/photos') {
+                    respond($immich->photos($_GET['person'] ?? null, $_GET['page'] ?? 1));
+                }
+                if (preg_match('#^/api/immich/media/(face|thumbnail|preview)/([a-fA-F0-9-]+)$#D', $uri, $image)) {
+                    $media = $immich->image($image[1], $image[2]);
+                    header('Content-Type: ' . $media['type']);
+                    header('Cross-Origin-Resource-Policy: same-origin');
+                    echo $media['body'];
+                    exit;
+                }
+            } catch (RuntimeException $exception) {
+                respond(['error' => $exception->getMessage()], 502);
+            }
+            respond(['error' => 'Маршрут не найден.'], 404);
         }
 
         if ($method === 'GET' && preg_match('#^/api/person/(\d+)/export$#', $uri, $matches)) {
@@ -445,6 +489,7 @@ $route = $route ?? match (true) {
     (bool) preg_match('#^/people/\d+/edit$#', $uri) => 'editor',
     $uri === '/tree' => 'tree',
     $uri === '/change-password' => 'change-password',
+    $uri === '/immich' => 'immich',
     $uri === '/settings' => 'settings',
     default => 'not-found',
 };
@@ -463,6 +508,8 @@ if (!$treeAvailable) {
 if ($route === 'not-found') {
     http_response_code(404);
 }
+$immichConfig = $immichSettings->load($accountId);
+$immichGallery = $immichConfig['key'] !== '' && in_array($route, ['people', 'editor'], true);
 $switchPath = match ($route) {
     'dashboard' => '/',
     'people' => '/people',
@@ -475,6 +522,7 @@ $titles = [
     'editor' => 'Редактор человека',
     'tree' => 'Генеалогическое древо',
     'change-password' => 'Смена пароля',
+    'immich' => 'Подключение Immich',
     'settings' => 'Настройки',
     'forbidden' => 'Доступ запрещён',
     'not-found' => 'Страница не найдена',
@@ -656,6 +704,9 @@ function uploadPhoto(FamilyRepository $repository, int $personId): array
             <a href="<?= htmlspecialchars($treeUrl('/people')) ?>" class="<?= in_array($route, ['people', 'editor'], true) ? 'active' : '' ?>">Люди</a>
             <a href="<?= htmlspecialchars($treeUrl('/tree')) ?>" class="<?= $route === 'tree' ? 'active' : '' ?>">Древо</a>
             <a href="<?= htmlspecialchars($treeUrl('/change-password')) ?>" class="<?= $route === 'change-password' ? 'active' : '' ?>">Пароль</a>
+            <?php if ($auth->isAdmin() || $immichConfig['url'] !== ''): ?>
+                <a href="<?= htmlspecialchars($treeUrl('/immich')) ?>" class="<?= $route === 'immich' ? 'active' : '' ?>">Immich</a>
+            <?php endif; ?>
             <?php if ($auth->isAdmin()): ?>
                 <a href="<?= htmlspecialchars($treeUrl('/settings')) ?>" class="<?= $route === 'settings' ? 'active' : '' ?>">Настройки</a>
             <?php endif; ?>
@@ -776,6 +827,9 @@ function uploadPhoto(FamilyRepository $repository, int $personId): array
                     <div class="photo-preview accent-sage" id="photoPreview"><span>ФВ</span></div>
                     <label class="button ghost upload-button">Загрузить фото<input id="photoInput" name="photo" type="file" accept="image/jpeg,image/png,image/webp"></label>
                     <small>JPG, PNG или WebP, до 5 МБ. Нажмите на превью, чтобы открыть оригинал.</small>
+                    <?php if ($immichGallery): ?>
+                        <button class="button ghost" id="openImmichGallery" type="button">Найти фото в Immich</button>
+                    <?php endif; ?>
                     <div class="completion-box"><span>Заполненность профиля</span><strong id="editorCompletion">0%</strong><i><b id="editorCompletionBar"></b></i></div>
                     <div class="person-transfer-actions">
                         <button class="button ghost" id="editorPersonExport" type="button" data-person-export hidden>Экспорт JSON</button>
@@ -930,6 +984,40 @@ function uploadPhoto(FamilyRepository $repository, int $personId): array
                     <p class="password-message success" role="status"><?= htmlspecialchars($passwordChangeSuccess, ENT_QUOTES, 'UTF-8') ?></p>
                     <button class="button primary" type="submit">Сохранить новый пароль</button>
                 </form>
+            </section>
+        </main>
+    <?php elseif ($route === 'immich'): ?>
+        <main class="page-shell password-page">
+            <section class="page-heading compact-heading"><h1>Подключение Immich</h1></section>
+            <section class="surface password-panel">
+                <?php if ($auth->isAdmin() || $immichConfig['url'] !== ''): ?>
+                    <form class="password-form" method="post" action="<?= htmlspecialchars($treeUrl('/immich')) ?>">
+                        <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($auth->csrfToken()) ?>">
+                        <?php if ($auth->isAdmin()): ?>
+                            <label>Адрес сервера Immich
+                                <input type="url" name="immich_url" maxlength="2048" value="<?= htmlspecialchars($immichConfig['url']) ?>" placeholder="https://photos.example.org">
+                                <small>Этот адрес используется всеми аккаунтами GenTree.</small>
+                            </label>
+                        <?php else: ?>
+                            <input type="hidden" name="immich_url" value="<?= htmlspecialchars($immichConfig['url']) ?>">
+                            <p><?= htmlspecialchars($immichConfig['url']) ?></p>
+                        <?php endif; ?>
+                        <label>Ваш ключ API Immich
+                            <input type="password" name="immich_api_key" maxlength="512" autocomplete="new-password" placeholder="<?= $immichConfig['key'] !== '' ? 'Ключ сохранён' : 'Вставьте ключ из Immich' ?>">
+                            <small>Создайте ключ в настройках аккаунта Immich с правами person.read, asset.read и asset.view.</small>
+                        </label>
+                        <?php if ($immichConfig['key'] !== ''): ?>
+                            <label class="ai-remove-key"><input type="checkbox" name="immich_remove_key" value="1"> Удалить мой ключ</label>
+                        <?php endif; ?>
+                        <p class="password-message error" role="alert"><?= htmlspecialchars($immichError) ?></p>
+                        <?php if (isset($_GET['saved']) && $immichError === ''): ?>
+                            <p class="password-message success" role="status">Настройки Immich сохранены.</p>
+                        <?php endif; ?>
+                        <button class="button primary" type="submit">Сохранить</button>
+                    </form>
+                <?php else: ?>
+                    <p>Администратор ещё не указал адрес сервера Immich.</p>
+                <?php endif; ?>
             </section>
         </main>
     <?php elseif ($route === 'settings'): ?>
@@ -1214,6 +1302,30 @@ function uploadPhoto(FamilyRepository $repository, int $personId): array
         <button class="lightbox-close" id="closePhotoLightbox" type="button" aria-label="Закрыть">×</button>
         <img id="fullPhoto" alt="Полная фотография">
     </dialog>
+    <?php if ($immichGallery): ?>
+        <dialog id="immichGallery" class="tree-settings-dialog immich-gallery" aria-labelledby="immichGalleryTitle">
+            <div class="dialog-head">
+                <h2 id="immichGalleryTitle">Фотографии в Immich</h2>
+                <button class="icon-button" id="closeImmichGallery" type="button" aria-label="Закрыть">×</button>
+            </div>
+            <form id="immichSearch" class="immich-search">
+                <label>Имя в Immich <input type="search" name="name" maxlength="200" required autofocus></label>
+                <button class="button primary" type="submit">Найти</button>
+            </form>
+            <button class="button ghost" id="immichBack" type="button" hidden></button>
+            <p id="immichStatus" class="immich-status" role="status"></p>
+            <div id="immichPeople" class="immich-grid" hidden></div>
+            <div id="immichPhotos" class="immich-grid" hidden></div>
+            <button class="button ghost" id="immichMore" type="button" hidden>Показать ещё</button>
+            <div id="immichPreview" class="immich-preview" hidden>
+                <img alt="Фото из Immich">
+                <?php if ($route === 'editor'): ?>
+                    <button class="button primary" id="useImmichPhoto" type="button">Использовать в карточке</button>
+                <?php endif; ?>
+            </div>
+        </dialog>
+        <script src="/assets/immich.js?v=<?= (int) filemtime(__DIR__ . '/assets/immich.js') ?>" defer></script>
+    <?php endif; ?>
     <?php if (in_array($route, ['people', 'editor'], true)): ?>
         <dialog id="personExportDialog" class="tree-settings-dialog person-transfer-dialog" aria-labelledby="personExportHeading">
             <div class="dialog-head">

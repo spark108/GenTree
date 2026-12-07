@@ -294,6 +294,8 @@ button { color: inherit; }
 .password-form label { display: grid; gap: 8px; color: #676c66; font-size: 11px; font-weight: 700; }
 .password-form input { width: 100%; padding: 12px 13px; border: 1px solid #d8d1c6; border-radius: 10px; color: var(--ink); background: white; outline: none; }
 .password-form input:focus { border-color: #678071; box-shadow: 0 0 0 3px rgba(80,112,94,.1); }
+.password-form .ai-remove-key { display: flex; align-items: center; }
+.password-form .ai-remove-key input { width: auto; }
 .password-form small { color: #96968f; font-weight: 400; }
 .password-form .button { justify-self: start; min-width: 220px; }
 .password-message { min-height: 0; margin: -5px 0 0; font-size: 11px; }
@@ -720,6 +722,23 @@ dialog {
 dialog::backdrop { background: rgba(35,43,37,.42); backdrop-filter: blur(4px); }
 .tree-settings-dialog { width: min(480px, calc(100vw - 28px)); padding: 28px; }
 .tree-settings-dialog .dialog-head { margin-bottom: 12px; }
+.immich-gallery { width: min(720px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); }
+.immich-gallery [hidden] { display: none; }
+.immich-search { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; }
+.immich-search label { flex: 1 0 180px; display: grid; gap: 6px; font-size: 12px; font-weight: 700; }
+.immich-search input { width: 100%; padding: 10px 12px; border: 1px solid #d8d1c6; border-radius: 10px; background: white; color: var(--ink); }
+.immich-status { margin: 12px 0; min-height: 1em; font-size: 13px; }
+.immich-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(114px, 1fr)); gap: 12px; }
+.immich-tile { min-width: 0; display: grid; align-content: start; gap: 5px; padding: 6px 6px 9px; border: 1px solid #ded8cc; border-radius: 10px; color: var(--ink); background: white; font: inherit; font-size: 12px; overflow-wrap: anywhere; text-align: left; cursor: pointer; }
+.immich-tile:hover { border-color: var(--forest); }
+.immich-tile img { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 6px; background: #ede9e0; }
+.immich-tile img.unavailable { visibility: hidden; }
+.immich-tile small { color: #676c66; }
+.immich-preview { display: grid; justify-items: center; gap: 12px; }
+.immich-preview img { display: block; max-width: 100%; max-height: 55dvh; object-fit: contain; }
+.immich-preview img:not([src]) { display: none; }
+#immichMore { margin-top: 14px; }
+#openImmichGallery { width: 100%; margin-top: 12px; }
 .tree-access-dialog { width: min(540px, calc(100vw - 28px)); }
 .tree-access-dialog .dialog-head { gap: 16px; margin-bottom: 20px; }
 .tree-access-dialog label[hidden] { display: none; }
