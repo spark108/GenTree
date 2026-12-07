@@ -1,0 +1,29 @@
+Options -Indexes -MultiViews
+DirectoryIndex index.php
+LimitRequestBody 8388608
+
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+
+    # Photos are stored outside the public directory and served only after login.
+    RewriteRule ^uploads(?:/|$) - [F,L,NC]
+
+    # Let Apache serve existing CSS, JavaScript, and other public assets.
+    RewriteCond %{REQUEST_FILENAME} -f [OR]
+    RewriteCond %{REQUEST_FILENAME} -d
+    RewriteRule ^ - [L]
+
+    # Send application routes to the PHP front controller.
+    RewriteRule ^ index.php [QSA,L]
+</IfModule>
+
+<FilesMatch "(^\.|\.sqlite(?:-wal|-shm)?$|\.env$|\.ini$|\.log$|\.bak$)">
+    Require all denied
+</FilesMatch>
+
+<IfModule mod_headers.c>
+    Header always set X-Content-Type-Options "nosniff"
+    Header always set X-Frame-Options "DENY"
+    Header always set Referrer-Policy "same-origin"
+    Header always set Permissions-Policy "camera=(), microphone=(), geolocation=()"
+</IfModule>

@@ -1,0 +1,14 @@
+{
+  "name": "alathea/auth-client",
+  "description": "PHP client for Alathea Auth OAuth API.",
+  "type": "library",
+  "license": "proprietary",
+  "autoload": {
+    "files": [
+      "AlatheaAuthClient.php"
+    ]
+  },
+  "require": {
+    "php": ">=8.0"
+  }
+}

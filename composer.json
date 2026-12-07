@@ -1,0 +1,34 @@
+{
+  "name": "gentree/family-tree",
+  "description": "Interactive family tree built with PHP, SQLite and vanilla JavaScript",
+  "type": "project",
+  "license": "MIT",
+  "autoload": {
+    "psr-4": {
+      "GenTree\\": "src/"
+    }
+  },
+  "repositories": [
+    {
+      "type": "path",
+      "url": "libs/alathea-auth-client"
+    }
+  ],
+  "require": {
+    "php": "^8.2",
+    "ext-pdo": "*",
+    "ext-pdo_sqlite": "*",
+    "alathea/auth-client": "dev-main"
+  },
+  "scripts": {
+    "serve": "php -S 127.0.0.1:8097 -t public public/index.php",
+    "check": [
+      "php -l public/index.php",
+      "php -l src/Database.php",
+      "php -l src/FamilyRepository.php",
+      "php -l src/AccountRepository.php",
+      "php -l src/TreeRepository.php",
+      "php -l src/PasswordAuth.php"
+    ]
+  }
+}

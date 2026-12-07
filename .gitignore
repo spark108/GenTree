@@ -1,0 +1,11 @@
+/vendor/
+/artifacts/GenTree-offline-windows-x64/
+/var/*.sqlite
+/var/*.sqlite-shm
+/var/*.sqlite-wal
+/var/auth.php
+/var/uploads/
+/public/uploads/*
+!/public/uploads/.gitkeep
+/.idea/
+/.vscode/

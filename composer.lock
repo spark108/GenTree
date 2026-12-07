@@ -1,0 +1,50 @@
+{
+    "_readme": [
+        "This file locks the dependencies of your project to a known state",
+        "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
+        "This file is @generated automatically"
+    ],
+    "content-hash": "6dbc277c435b90a83f8a710f0f41211b",
+    "packages": [
+        {
+            "name": "alathea/auth-client",
+            "version": "dev-main",
+            "dist": {
+                "type": "path",
+                "url": "libs/alathea-auth-client",
+                "reference": "43eca6686efbc48bbe63886a80768795b97fe83e"
+            },
+            "require": {
+                "php": ">=8.0"
+            },
+            "type": "library",
+            "autoload": {
+                "files": [
+                    "AlatheaAuthClient.php"
+                ]
+            },
+            "license": [
+                "proprietary"
+            ],
+            "description": "PHP client for Alathea Auth OAuth API.",
+            "transport-options": {
+                "relative": true
+            }
+        }
+    ],
+    "packages-dev": [],
+    "aliases": [],
+    "minimum-stability": "stable",
+    "stability-flags": {
+        "alathea/auth-client": 20
+    },
+    "prefer-stable": false,
+    "prefer-lowest": false,
+    "platform": {
+        "php": "^8.2",
+        "ext-pdo": "*",
+        "ext-pdo_sqlite": "*"
+    },
+    "platform-dev": {},
+    "plugin-api-version": "2.9.0"
+}
