@@ -13,9 +13,11 @@ final class FamilyRepository
         'first_name', 'patronymic', 'last_name', 'maiden_name', 'gender', 'birth_date',
         'death_date', 'is_deceased', 'birth_place', 'death_place', 'burial_place', 'occupation', 'bio', 'accent',
     ];
+    private readonly PersonIdentityRepository $identity;
 
     public function __construct(private readonly PDO $pdo, private readonly int $treeId = TreeRepository::MAIN_ID)
     {
+        $this->identity = new PersonIdentityRepository($pdo, $treeId);
     }
 
     public function tree(): array
@@ -34,7 +36,11 @@ final class FamilyRepository
         );
         $relationships->execute([$this->treeId]);
 
-        return ['people' => $people->fetchAll(), 'relationships' => $relationships->fetchAll(), 'settings' => $this->settings()];
+        return [
+            'people' => $this->identity->attach($people->fetchAll()),
+            'relationships' => $relationships->fetchAll(),
+            'settings' => $this->settings(),
+        ];
     }
 
     public function settings(): array
@@ -183,6 +189,7 @@ final class FamilyRepository
             );
             $statement->execute($data + ['tree_id' => $this->treeId]);
             $id = (int) $this->pdo->lastInsertId();
+            $this->identity->addForNewPerson($id, $input);
 
             foreach ($input['parent_ids'] ?? [] as $parentId) {
                 $this->createRelationshipInternal('parent', (int) $parentId, $id);
@@ -194,7 +201,7 @@ final class FamilyRepository
                 $this->createRelationshipInternal('parent', $id, (int) $childId);
             }
 
-            $person = $this->findPerson($id);
+            $person = $this->findPersonWithIdentity($id);
             $this->pdo->commit();
             return $person;
         } catch (\Throwable $exception) {
@@ -262,7 +269,7 @@ final class FamilyRepository
                 }
             }
 
-            $person = $this->findPerson($id);
+            $person = $this->findPersonWithIdentity($id);
             $this->pdo->commit();
             return $person;
         } catch (\Throwable $exception) {
@@ -308,7 +315,7 @@ final class FamilyRepository
              WHERE id = ? AND tree_id = ?'
         );
         $statement->execute([$originalPath, $croppedPath, $id, $this->treeId]);
-        return $this->findPerson($id);
+        return $this->findPersonWithIdentity($id);
     }
 
     private function createRelationshipInternal(string $type, int $first, int $second): array
@@ -367,6 +374,11 @@ final class FamilyRepository
         return $person;
     }
 
+    private function findPersonWithIdentity(int $id): array
+    {
+        return $this->identity->attach([$this->findPerson($id)], $id)[0];
+    }
+
     private function validatePerson(array $input): array
     {
         $firstName = trim((string) ($input['first_name'] ?? ''));
@@ -391,8 +403,8 @@ final class FamilyRepository
         $result['first_name'] = $firstName;
         $result['last_name'] = $lastName;
         $result['gender'] = $gender;
-        $result['birth_date'] = $this->normalizePartialDate($result['birth_date'], 'рождения');
-        $result['death_date'] = $this->normalizePartialDate($result['death_date'], 'смерти');
+        $result['birth_date'] = PartialDate::normalize($result['birth_date'], 'рождения');
+        $result['death_date'] = PartialDate::normalize($result['death_date'], 'смерти');
         $result['is_deceased'] = in_array(
             $input['is_deceased'] ?? false,
             [true, 1, '1', 'true', 'on'],
@@ -408,27 +420,5 @@ final class FamilyRepository
             : 'sage';
 
         return $result;
-    }
-
-    private function normalizePartialDate(string $value, string $label): ?string
-    {
-        if ($value === '') {
-            return null;
-        }
-        if (!preg_match('/^(\d{4})(?:-(\d{2})(?:-(\d{2}))?)?$/', $value, $matches)) {
-            throw new InvalidArgumentException("Некорректно указана дата {$label}.");
-        }
-
-        $year = (int) $matches[1];
-        $month = isset($matches[2]) ? (int) $matches[2] : null;
-        $day = isset($matches[3]) ? (int) $matches[3] : null;
-        if ($year < 1 || $year > 9999 || ($month !== null && ($month < 1 || $month > 12))) {
-            throw new InvalidArgumentException("Некорректно указана дата {$label}.");
-        }
-        if ($day !== null && !checkdate((int) $month, $day, $year)) {
-            throw new InvalidArgumentException("Такой даты {$label} не существует.");
-        }
-
-        return $value;
     }
 }

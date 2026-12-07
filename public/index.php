@@ -5,6 +5,7 @@ declare(strict_types=1);
 use GenTree\Database;
 use GenTree\AccountRepository;
 use GenTree\FamilyRepository;
+use GenTree\PersonIdentityRepository;
 use GenTree\PasswordAuth;
 use GenTree\TreeRepository;
 use Alathea\Client\AlatheaAuthClient;
@@ -328,7 +329,30 @@ if (str_starts_with($uri, '/api/')) {
             respond($repository->setTreePosition((int) $matches[1], $input));
         }
         if ($uri === '/api/person' && $method === 'POST') {
+            if ((array_key_exists('alternate_names', $input) || array_key_exists('titles', $input))
+                && !$auth->verifyCsrf((string) ($_SERVER['HTTP_X_CSRF_TOKEN'] ?? ''))) {
+                respond(['error' => 'Сессия устарела. Обновите страницу.'], 403);
+            }
             respond($repository->createPerson($input), 201);
+        }
+        if (preg_match('#^/api/person/(\d+)/(alternate-names|titles)(?:/(\d+))?$#', $uri, $matches)) {
+            if ($method !== 'GET' && !$auth->verifyCsrf((string) ($_SERVER['HTTP_X_CSRF_TOKEN'] ?? ''))) {
+                respond(['error' => 'Сессия устарела. Обновите страницу.'], 403);
+            }
+            $personId = (int) $matches[1];
+            $collection = str_replace('-', '_', $matches[2]);
+            $entryId = isset($matches[3]) ? (int) $matches[3] : null;
+            $identity = new PersonIdentityRepository($database->pdo(), $treeId);
+            if ($method === 'POST' && $entryId === null) {
+                respond($identity->create($personId, $collection, $input), 201);
+            }
+            if ($method === 'PUT' && $entryId !== null) {
+                respond($identity->update($personId, $collection, $entryId, $input));
+            }
+            if ($method === 'DELETE' && $entryId !== null) {
+                $identity->delete($personId, $collection, $entryId);
+                respond(['ok' => true]);
+            }
         }
         if (preg_match('#^/api/person/(\d+)/photo$#', $uri, $matches) && $method === 'POST') {
             respond(uploadPhoto($repository, (int) $matches[1]), 201);
@@ -595,7 +619,7 @@ function uploadPhoto(FamilyRepository $repository, int $personId): array
             <?php if ($route === 'people'): ?>
                 <label class="search">
                     <span aria-hidden="true">⌕</span>
-                    <input id="peopleSearch" type="search" placeholder="Найти человека" autocomplete="off">
+                    <input id="peopleSearch" type="search" placeholder="Имя или титул" aria-label="Поиск людей по имени или титулу" autocomplete="off">
                 </label>
             <?php endif; ?>
             <details class="tree-switcher" id="treeSwitcher" data-switch-path="<?= $switchPath ?>">
@@ -753,6 +777,26 @@ function uploadPhoto(FamilyRepository $repository, int $personId): array
                             <label><input type="radio" name="accent" value="amber"><i class="amber"></i></label>
                             <label><input type="radio" name="accent" value="blue"><i class="blue"></i></label>
                             <label><input type="radio" name="accent" value="lavender"><i class="lavender"></i></label>
+                        </div>
+                    </section>
+                    <section class="surface form-section person-identity-section" aria-labelledby="personIdentityHeading">
+                        <div class="section-title"><h2 id="personIdentityHeading">Имена и титулы</h2></div>
+                        <p class="person-identity-hint" id="personIdentityDraftHint" hidden>Эти записи сохранятся вместе с человеком.</p>
+                        <div class="person-identity-group">
+                            <div class="person-identity-head">
+                                <h3>Альтернативные имена</h3>
+                                <button class="button ghost" type="button" data-add-identity="alternate_names">Добавить имя</button>
+                            </div>
+                            <p class="person-identity-hint" id="alternateNamesEmpty">Добавленных имён пока нет.</p>
+                            <ul id="editorAlternateNames" class="person-identity-list" aria-label="Альтернативные имена"></ul>
+                        </div>
+                        <div class="person-identity-group">
+                            <div class="person-identity-head">
+                                <h3>Титулы</h3>
+                                <button class="button ghost" type="button" data-add-identity="titles">Добавить титул</button>
+                            </div>
+                            <p class="person-identity-hint" id="personTitlesEmpty">Добавленных титулов пока нет.</p>
+                            <ul id="editorPersonTitles" class="person-identity-list" aria-label="Титулы"></ul>
                         </div>
                     </section>
                     <section class="surface form-section">
@@ -1071,6 +1115,66 @@ function uploadPhoto(FamilyRepository $repository, int $personId): array
         <button class="lightbox-close" id="closePhotoLightbox" type="button" aria-label="Закрыть">×</button>
         <img id="fullPhoto" alt="Полная фотография">
     </dialog>
+    <?php if ($route === 'editor'): ?>
+        <dialog id="personIdentityEdit" class="tree-settings-dialog person-identity-dialog" aria-labelledby="personIdentityEditHeading">
+            <form id="personIdentityForm">
+                <div class="dialog-head">
+                    <h2 id="personIdentityEditHeading">Добавить титул</h2>
+                    <button class="icon-button" type="button" data-close-identity-edit aria-label="Закрыть">×</button>
+                </div>
+                <div class="form-grid">
+                    <label class="wide"><span id="identityNameLabel">Название титула</span>
+                        <input name="name" maxlength="160" required autofocus>
+                    </label>
+                </div>
+                <fieldset class="form-grid person-identity-fields" id="personNameFields" aria-label="Данные имени" hidden disabled>
+                    <label class="wide">Тип имени
+                        <select name="kind">
+                            <option value="other">Другой вариант</option>
+                            <option value="original">Оригинальное написание</option>
+                            <option value="nickname">Прозвище</option>
+                            <option value="pseudonym">Псевдоним</option>
+                            <option value="former">Прежнее имя</option>
+                        </select>
+                    </label>
+                </fieldset>
+                <fieldset class="form-grid person-identity-fields" id="personTitleFields" aria-label="Данные титула" hidden disabled>
+                    <label>Дата присвоения
+                        <input name="granted_on" maxlength="10" pattern="[0-9]{4}(-[0-9]{2}){0,2}" placeholder="ГГГГ-ММ-ДД" aria-describedby="titleDateHint">
+                    </label>
+                    <label>Дата снятия
+                        <input name="revoked_on" maxlength="10" pattern="[0-9]{4}(-[0-9]{2}){0,2}" placeholder="ГГГГ-ММ-ДД" aria-describedby="titleDateHint">
+                    </label>
+                    <p class="wide person-identity-hint" id="titleDateHint">Можно указать только год или год и месяц.</p>
+                    <label>Место присвоения<input name="grant_place" maxlength="160"></label>
+                    <label>Кем присвоен<input name="granted_by" maxlength="160"></label>
+                </fieldset>
+                <p class="form-error" id="personIdentityError" role="alert" hidden></p>
+                <div class="dialog-actions person-identity-actions">
+                    <button class="button ghost person-identity-delete" id="deleteIdentityEntry" type="button" hidden>Удалить</button>
+                    <button class="button ghost" type="button" data-close-identity-edit>Отмена</button>
+                    <button class="button primary" type="submit">Сохранить</button>
+                </div>
+            </form>
+        </dialog>
+    <?php endif; ?>
+    <?php if (in_array($route, ['people', 'tree'], true)): ?>
+        <dialog id="personIdentityView" class="tree-settings-dialog person-identity-dialog" aria-labelledby="personIdentityViewHeading">
+            <div class="dialog-head">
+                <h2 id="personIdentityViewHeading">Имена и титулы</h2>
+                <form method="dialog"><button class="icon-button" aria-label="Закрыть" autofocus>×</button></form>
+            </div>
+            <p class="person-identity-view-name" id="personIdentityViewName"></p>
+            <section class="person-identity-group" id="viewNamesGroup">
+                <h3>Альтернативные имена</h3>
+                <ul id="viewAlternateNames" class="person-identity-list" aria-label="Альтернативные имена"></ul>
+            </section>
+            <section class="person-identity-group" id="viewTitlesGroup">
+                <h3>Титулы</h3>
+                <ul id="viewPersonTitles" class="person-identity-list" aria-label="Титулы"></ul>
+            </section>
+        </dialog>
+    <?php endif; ?>
     <dialog id="treeSettingsDialog" class="tree-settings-dialog">
         <form id="treeSettingsForm">
             <div class="dialog-head">

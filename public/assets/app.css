@@ -277,6 +277,8 @@ button { color: inherit; }
 .row-actions { display: flex; justify-content: flex-end; gap: 5px; }
 .row-actions a, .row-actions button { width: 32px; height: 32px; display: grid; place-items: center; border: 1px solid #dad3c8; border-radius: 8px; color: #737972; background: transparent; text-decoration: none; cursor: pointer; }
 .row-actions button { color: #a65f57; }
+.row-actions .identity-details-button { width: auto; padding: 0 8px; color: var(--forest); font-size: 10px; white-space: nowrap; }
+.person-cell .person-title-summary { color: var(--forest); }
 .empty-state { padding: 70px 20px; text-align: center; }
 .empty-state span { font-size: 30px; }
 .empty-state h2 { font: 22px "Prata", serif; }
@@ -621,6 +623,8 @@ h1 em { color: #5d796c; font-weight: 400; }
 .person-card strong { display: block; font: 15px/1.25 "Prata", serif; }
 .person-card .surname { margin-bottom: 7px; }
 .person-card small { display: block; color: #8a8b84; font-size: 10px; line-height: 1.5; }
+.person-card .person-title-summary { overflow: hidden; color: var(--forest); text-overflow: ellipsis; white-space: nowrap; font-weight: 700; }
+button.person-card { cursor: pointer; }
 .person-card .years { margin-top: 9px; color: #665f56; font-size: 10px; font-weight: 700; letter-spacing: .06em; }
 .person-card .patronymic { margin: 2px 0 3px; color: #626b64; font-size: 9px; }
 .person-card .avatar.person-photo { display: block; overflow: hidden; }
@@ -773,6 +777,34 @@ dialog::backdrop { background: rgba(35,43,37,.42); backdrop-filter: blur(4px); }
 .dialog-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 22px; }
 .form-error { min-height: 18px; margin: 10px 0 0; color: #a24740; font-size: 11px; }
 
+.person-identity-dialog { width: min(540px, calc(100vw - 28px)); }
+.person-identity-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; align-items: center; }
+.person-identity-group + .person-identity-group { margin-top: 18px; padding-top: 16px; border-top: 1px solid #e1dad0; }
+.person-identity-group h3 { margin: 0; font-size: 14px; }
+.person-identity-head .button, .person-identity-entry .button { min-height: 38px; padding-inline: 12px; font-size: 11px; }
+.person-identity-hint { margin: 6px 0 0; color: #676c66; font-size: 11px; line-height: 1.55; }
+.person-identity-section > .person-identity-hint { margin: -8px 0 16px; }
+.person-identity-list { display: grid; gap: 8px; padding: 0; margin: 10px 0 0; list-style: none; }
+.person-identity-list:empty, .person-identity-fields[hidden] { display: none; }
+.person-identity-entry {
+    display: flex;
+    justify-content: space-between;
+    align-items: start;
+    gap: 12px;
+    padding: 11px 12px;
+    border: 1px solid #e1dad0;
+    border-radius: 10px;
+    background: var(--white);
+}
+.person-identity-entry > div { min-width: 0; overflow-wrap: anywhere; }
+.person-identity-entry strong { display: block; font-size: 13px; }
+.person-identity-entry small { display: block; margin-top: 4px; color: #676c66; font-size: 11px; }
+.person-identity-fields { min-width: 0; margin: 15px 0 0; padding: 0; border: 0; }
+.person-identity-fields p { margin: -8px 0 0; }
+.person-identity-actions { flex-wrap: wrap; }
+.person-identity-delete.button.ghost { margin-right: auto; color: #974641; }
+.person-identity-view-name { margin: 0 0 20px; color: #676c66; overflow-wrap: anywhere; }
+
 .toast { position: fixed; left: 50%; bottom: 25px; z-index: 80; padding: 11px 16px; border-radius: 10px; color: white; background: var(--forest); opacity: 0; transform: translate(-50%, 12px); pointer-events: none; transition: .25s; font-size: 12px; }
 .toast.error { background: #9a514a; }
 .toast.show { opacity: 1; transform: translate(-50%, 0); }
@@ -893,6 +925,10 @@ dialog::backdrop { background: rgba(35,43,37,.42); backdrop-filter: blur(4px); }
     .tree-switcher-toggle { padding-inline: 10px; }
     .tree-switcher-name { min-width: 0; max-width: 105px; }
     .tree-access-dialog { padding: 20px; }
+    .person-identity-dialog { padding: 20px; }
+    .editor-heading { flex-wrap: wrap; }
+    .editor-heading > div:first-child { min-width: 0; overflow-wrap: anywhere; }
+    .person-identity-delete.button.ghost { flex-basis: 100%; }
     .tree-delete-action { flex-basis: 100%; }
     .tree-member-row { grid-template-columns: minmax(0, 1fr) auto; }
     .tree-member-row label { grid-column: 1; }

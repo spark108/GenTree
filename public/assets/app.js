@@ -42,7 +42,9 @@ async function api(path, options = {}) {
     if (!(request.body instanceof FormData)) {
         request.headers = { "Content-Type": "application/json", ...(request.headers || {}) };
     }
-    if (path.startsWith("/api/trees/") && request.method && request.method !== "GET") {
+    const usesCsrf = path.startsWith("/api/trees/")
+        || /^\/api\/person(?:$|\/\d+\/(?:alternate-names|titles)(?:\/|$))/.test(path);
+    if (usesCsrf && request.method && request.method !== "GET") {
         request.headers["X-CSRF-Token"] = $("#treeAccessForm input[name=csrf_token]").value;
     }
     const response = await fetch(treePath(path), request);
@@ -567,12 +569,87 @@ function renderDashboard() {
     `).join("");
 }
 
+const identityLists = {
+    alternate_names: {
+        endpoint: "alternate-names",
+        editor: "#editorAlternateNames",
+        empty: "#alternateNamesEmpty",
+        add: "Добавить имя",
+        edit: "Изменить имя",
+        label: "Вариант имени",
+    },
+    titles: {
+        endpoint: "titles",
+        editor: "#editorPersonTitles",
+        empty: "#personTitlesEmpty",
+        add: "Добавить титул",
+        edit: "Изменить титул",
+        label: "Название титула",
+    },
+};
+
+const nameKindLabels = {
+    other: "Другой вариант",
+    original: "Оригинальное написание",
+    nickname: "Прозвище",
+    pseudonym: "Псевдоним",
+    former: "Прежнее имя",
+};
+
+function hasPersonIdentity(person) {
+    return Boolean(person?.alternate_names?.length || person?.titles?.length);
+}
+
+function activePersonTitle(person) {
+    const today = new Date().toISOString().slice(0, 10);
+    return person.titles?.find((title) =>
+        !partialDateIsAfter(title.granted_on, today)
+        && (!title.revoked_on || partialDateIsAfter(title.revoked_on, today))
+    )?.name || "";
+}
+
+function renderIdentityEntries(list, collection, entries, editable = false) {
+    list.innerHTML = entries.map((entry, index) => {
+        const details = collection === "alternate_names"
+            ? [nameKindLabels[entry.kind]]
+            : [
+                entry.granted_on && `Присвоение — ${partialDateText(entry.granted_on)}`,
+                entry.revoked_on && `Снятие — ${partialDateText(entry.revoked_on)}`,
+                entry.grant_place && `Место присвоения — ${entry.grant_place}`,
+                entry.granted_by && `Кем присвоен — ${entry.granted_by}`,
+            ];
+        return `
+            <li class="person-identity-entry">
+                <div>
+                    <strong>${escapeHtml(entry.name)}</strong>
+                    ${details.filter(Boolean).map((detail) => `<small>${escapeHtml(detail)}</small>`).join("")}
+                </div>
+                ${editable ? `<button class="button ghost" type="button" data-identity-index="${index}" aria-label="${identityLists[collection].edit}">Изменить</button>` : ""}
+            </li>
+        `;
+    }).join("");
+}
+
+function showPersonIdentity(person) {
+    if (!person || !hasPersonIdentity(person)) return;
+    $("#personIdentityViewName").textContent = fullName(person);
+    $("#viewNamesGroup").hidden = !person.alternate_names.length;
+    $("#viewTitlesGroup").hidden = !person.titles.length;
+    renderIdentityEntries($("#viewAlternateNames"), "alternate_names", person.alternate_names);
+    renderIdentityEntries($("#viewPersonTitles"), "titles", person.titles);
+    $("#personIdentityView").showModal();
+}
+
 function renderPeople() {
     const query = ($("#peopleSearch")?.value || "").trim().toLocaleLowerCase("ru");
     const sort = $("#peopleSort")?.value || "name";
     let people = state.people.filter((person) => {
-        const matchesSearch = `${person.first_name} ${person.patronymic} ${person.last_name} ${person.maiden_name} ${person.birth_place} ${person.death_place} ${person.burial_place}`
-            .toLocaleLowerCase("ru").includes(query);
+        const matchesSearch = [
+            person.first_name, person.patronymic, person.last_name, person.maiden_name,
+            person.birth_place, person.death_place, person.burial_place,
+            ...person.alternate_names.map((entry) => entry.name),
+            ...person.titles.map((entry) => entry.name),
+        ].join(" ").toLocaleLowerCase("ru").includes(query);
         const matchesFilter = state.peopleFilter === "all"
             || (state.peopleFilter === "alive" && !isDeceased(person))
             || (state.peopleFilter === "deceased" && isDeceased(person))
@@ -591,11 +668,24 @@ function renderPeople() {
         const relationCount = relationsFor(person.id).length;
         const genderLabel = person.gender === "male" ? "М" : (person.gender === "female" ? "Ж" : "—");
         const genderTitle = person.gender === "male" ? "Мужской" : (person.gender === "female" ? "Женский" : "Не указан");
+        const title = activePersonTitle(person);
+        const occupation = person.occupation || (title ? "" : "Занятие не указано");
+        const personSummary = `${personAvatar(person, "table-avatar")}<span>
+            <strong>${escapeHtml(fullName(person))}</strong>
+            ${title ? `<small class="person-title-summary">${escapeHtml(title)}</small>` : ""}
+            ${occupation ? `<small>${escapeHtml(occupation)}</small>` : ""}
+        </span>`;
         const personCell = canEditArchive()
-            ? `<a class="person-cell" href="${treePath(`/people/${person.id}/edit`)}">${personAvatar(person, "table-avatar")}<span><strong>${escapeHtml(fullName(person))}</strong><small>${escapeHtml(person.occupation || "Занятие не указано")}</small></span></a>`
-            : `<span class="person-cell">${personAvatar(person, "table-avatar")}<span><strong>${escapeHtml(fullName(person))}</strong><small>${escapeHtml(person.occupation || "Занятие не указано")}</small></span></span>`;
-        const actions = canEditArchive()
-            ? `<div class="row-actions"><a href="${treePath(`/people/${person.id}/edit`)}" aria-label="Редактировать ${escapeHtml(fullName(person))}">✎</a><button type="button" data-delete="${person.id}" aria-label="Удалить ${escapeHtml(fullName(person))}">×</button></div>`
+            ? `<a class="person-cell" href="${treePath(`/people/${person.id}/edit`)}">${personSummary}</a>`
+            : `<span class="person-cell">${personSummary}</span>`;
+        const identityButton = hasPersonIdentity(person)
+            ? `<button class="identity-details-button" type="button" data-show-person-identity="${person.id}">Имена и титулы</button>`
+            : "";
+        const editorActions = canEditArchive()
+            ? `<a href="${treePath(`/people/${person.id}/edit`)}" aria-label="Редактировать ${escapeHtml(fullName(person))}">✎</a><button type="button" data-delete="${person.id}" aria-label="Удалить ${escapeHtml(fullName(person))}">×</button>`
+            : "";
+        const actions = identityButton || editorActions
+            ? `<div class="row-actions">${identityButton}${editorActions}</div>`
             : `<span class="reader-mark">Только чтение</span>`;
         return `
             <tr>
@@ -627,6 +717,10 @@ function setupPeople() {
     });
     $("#peopleSearch")?.addEventListener("input", renderPeople);
     $("#peopleSort")?.addEventListener("change", renderPeople);
+    $("#peopleTableBody").addEventListener("click", (event) => {
+        const button = event.target.closest("[data-show-person-identity]");
+        if (button) showPersonIdentity(getPerson(button.dataset.showPersonIdentity));
+    });
     renderPeople();
 }
 
@@ -885,6 +979,121 @@ function siblingEditorUrl(personId, gender, parentIds) {
     return treePath(`/people/new?${params}`);
 }
 
+function setupIdentityEditor(person) {
+    const entries = {
+        alternate_names: person?.alternate_names || [],
+        titles: person?.titles || [],
+    };
+    const dialog = $("#personIdentityEdit");
+    const form = $("#personIdentityForm");
+    const submit = $("button[type=submit]", form);
+    const remove = $("#deleteIdentityEntry");
+    const errorMessage = $("#personIdentityError");
+    const closeButtons = $$("[data-close-identity-edit]", dialog);
+    let collection;
+    let index;
+
+    function render(key) {
+        $(identityLists[key].empty).hidden = entries[key].length > 0;
+        renderIdentityEntries($(identityLists[key].editor), key, entries[key], true);
+    }
+
+    function open(key, entryIndex = null) {
+        collection = key;
+        index = entryIndex;
+        const entry = entries[key][entryIndex];
+        const fields = identityLists[key];
+        form.reset();
+        $("#personIdentityEditHeading").textContent = entry ? fields.edit : fields.add;
+        $("#identityNameLabel").textContent = fields.label;
+        $("#personNameFields").hidden = $("#personNameFields").disabled = key !== "alternate_names";
+        $("#personTitleFields").hidden = $("#personTitleFields").disabled = key !== "titles";
+        if (entry) {
+            for (const [name, value] of Object.entries(entry)) {
+                if (form.elements[name]) form.elements[name].value = value ?? "";
+            }
+        }
+        remove.hidden = !entry;
+        errorMessage.hidden = true;
+        dialog.showModal();
+    }
+
+    async function saveEntry(deleting = false) {
+        if (submit.disabled) return;
+        const existing = entries[collection][index];
+        const fields = identityLists[collection];
+        const payload = deleting ? null : Object.fromEntries([...new FormData(form)].map(([key, value]) => [key, value.trim()]));
+        submit.disabled = remove.disabled = true;
+        closeButtons.forEach((button) => { button.disabled = true; });
+        errorMessage.hidden = true;
+        try {
+            if (payload) {
+                if (!payload.name) throw new Error(`Заполните поле «${fields.label}».`);
+                if (collection === "titles") validateTitleDates(payload.granted_on, payload.revoked_on);
+            }
+
+            let saved = payload;
+            if (person) {
+                const endpoint = `/api/person/${person.id}/${fields.endpoint}${existing ? `/${existing.id}` : ""}`;
+                saved = await api(endpoint, deleting
+                    ? { method: "DELETE" }
+                    : { method: existing ? "PUT" : "POST", body: JSON.stringify(payload) });
+            }
+
+            if (deleting) entries[collection].splice(index, 1);
+            else if (existing) entries[collection][index] = saved;
+            else entries[collection].push(saved);
+
+            dialog.close();
+            render(collection);
+            const editButton = $(`[data-identity-index="${index ?? entries[collection].length - 1}"]`, $(fields.editor));
+            (editButton || $(`[data-add-identity="${collection}"]`)).focus();
+        } catch (error) {
+            errorMessage.textContent = error.message;
+            errorMessage.hidden = false;
+        } finally {
+            submit.disabled = remove.disabled = false;
+            closeButtons.forEach((button) => { button.disabled = false; });
+        }
+    }
+
+    $("#personIdentityDraftHint").hidden = Boolean(person);
+    for (const [key, fields] of Object.entries(identityLists)) {
+        $(`[data-add-identity="${key}"]`).addEventListener("click", () => open(key));
+        $(fields.editor).addEventListener("click", (event) => {
+            const button = event.target.closest("[data-identity-index]");
+            if (button) open(key, Number(button.dataset.identityIndex));
+        });
+        render(key);
+    }
+    closeButtons.forEach((button) => button.addEventListener("click", () => dialog.close()));
+    dialog.addEventListener("cancel", (event) => {
+        if (submit.disabled) event.preventDefault();
+    });
+    form.addEventListener("input", () => { errorMessage.hidden = true; });
+    form.addEventListener("submit", (event) => {
+        event.preventDefault();
+        saveEntry();
+    });
+    remove.addEventListener("click", () => saveEntry(true));
+    return entries;
+}
+
+function validateTitleDates(granted, revoked) {
+    for (const [value, label] of [[granted, "присвоения"], [revoked, "снятия"]]) {
+        if (!value) continue;
+        const [dateYear, month = 1, day = 1] = value.split("-").map(Number);
+        const date = new Date(0);
+        date.setUTCFullYear(dateYear, month - 1, day);
+        if (dateYear < 1 || date.getUTCFullYear() !== dateYear || date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day) {
+            throw new Error(`Некорректно указана дата ${label} титула.`);
+        }
+    }
+    if (partialDateIsAfter(granted, revoked)) {
+        throw new Error("Дата снятия титула должна быть не раньше даты присвоения.");
+    }
+}
+
 function setupEditor() {
     const form = $("#editorForm");
     if (!form) return;
@@ -1019,7 +1228,8 @@ function setupEditor() {
         updateEditorCompletion(form, person);
     });
     setupPhotoTools(person, form);
-    form.addEventListener("submit", (event) => saveEditor(event, person));
+    const identity = setupIdentityEditor(person);
+    form.addEventListener("submit", (event) => saveEditor(event, person, identity));
     updateEditorCompletion(form, person);
 }
 
@@ -1250,11 +1460,12 @@ function updateEditorCompletion(form, person) {
     $("#editorCompletionBar").style.width = `${value}%`;
 }
 
-async function saveEditor(event, person) {
+async function saveEditor(event, person, identity) {
     event.preventDefault();
     const form = event.currentTarget;
     const data = Object.fromEntries(new FormData(form).entries());
     delete data.photo;
+    if (!person) Object.assign(data, identity);
     data.is_deceased = form.elements.is_deceased.checked ? 1 : 0;
     data.death_place = form.elements.is_deceased.checked ? form.elements.death_place.value : "";
     data.burial_place = form.elements.is_deceased.checked ? form.elements.burial_place.value : "";
@@ -2456,6 +2667,7 @@ function setupTreeContextMenu(rows) {
     menu.setAttribute("role", "menu");
     menu.innerHTML = `
         <button type="button" role="menuitem" data-action="focus">Дерево от меня</button>
+        <button type="button" role="menuitem" data-action="person-identity" hidden>Имена и титулы</button>
         ${canEditArchive() ? `
             <button class="menu-section-start" type="button" role="menuitem" data-action="add-sister">Добавить сестру</button>
             <button type="button" role="menuitem" data-action="add-brother">Добавить брата</button>
@@ -2478,13 +2690,14 @@ function setupTreeContextMenu(rows) {
         const mainBranchButton = menu.querySelector('[data-action="main-branch"]');
         const familyHeadButton = menu.querySelector('[data-action="family-head"]');
         const parents = parentsOf(personId);
+        const person = getPerson(personId);
+        menu.querySelector('[data-action="person-identity"]').hidden = !hasPersonIdentity(person);
         const fatherButton = menu.querySelector('[data-action="set-father"]');
         const motherButton = menu.querySelector('[data-action="set-mother"]');
         const spouseButton = menu.querySelector('[data-action="set-spouse"]');
         if (fatherButton) fatherButton.hidden = parents.some((parent) => parent.gender === "male");
         if (motherButton) motherButton.hidden = parents.some((parent) => parent.gender === "female");
         if (spouseButton) {
-            const person = getPerson(personId);
             spouseButton.textContent = person?.gender === "male"
                 ? "Указать жену" : (person?.gender === "female" ? "Указать мужа" : "Указать супруга/супругу");
         }
@@ -2527,6 +2740,11 @@ function setupTreeContextMenu(rows) {
         if (action === "focus") {
             location.hash = `from=${personId}`;
             location.reload();
+            return;
+        }
+        if (action === "person-identity") {
+            hide();
+            showPersonIdentity(person);
             return;
         }
         if (action === "add-sister" || action === "add-brother") {
@@ -2747,8 +2965,13 @@ function lineageIds(personId) {
 }
 
 function createTreeCard(person, options = {}) {
-    const card = document.createElement(canEditArchive() ? "a" : "div");
-    if (canEditArchive()) card.href = treePath(`/people/${person.id}/edit`);
+    const canEdit = canEditArchive();
+    const opensIdentity = !canEdit && hasPersonIdentity(person);
+    const card = document.createElement(canEdit ? "a" : opensIdentity ? "button" : "div");
+    if (canEdit) card.href = treePath(`/people/${person.id}/edit`);
+    if (opensIdentity) card.type = "button";
+    const title = activePersonTitle(person);
+    const description = person.occupation || person.birth_place || (title ? "" : "?");
     card.className = `person-card accent-${person.accent}${isDeceased(person) ? " deceased" : ""}${person.photo_path ? " has-photo" : ""}${options.duplicate ? " duplicate-person" : ""}${options.mainBranch ? " main-branch-person" : ""}${Number(state.archiveSettings.family_head_person_id) === person.id ? " family-head-person" : ""}`;
     card.dataset.personId = String(person.id);
     card.dataset.cardKey = options.cardKey || `person:${person.id}`;
@@ -2764,12 +2987,14 @@ function createTreeCard(person, options = {}) {
             <strong>${escapeHtml(person.first_name)}</strong>
             ${person.patronymic ? `<small class="patronymic">${escapeHtml(person.patronymic)}</small>` : ""}
             <strong class="surname">${escapeHtml(person.last_name)}</strong>
-            <small>${escapeHtml(person.occupation || person.birth_place || "?")}</small>
+            ${title ? `<small class="person-title-summary">${escapeHtml(title)}</small>` : ""}
+            ${description ? `<small>${escapeHtml(description)}</small>` : ""}
             <span class="years">${treeYearsText(person)}</span>
         </span>
     `;
     card.addEventListener("click", (event) => {
         if (state.dragged || state.freeLayoutEditing) event.preventDefault();
+        else if (opensIdentity) showPersonIdentity(person);
     });
     return card;
 }
