@@ -6,8 +6,8 @@ DirectoryIndex public/index.php
 
     # Never expose application code, the database, dependencies, or dotfiles.
     RewriteRule "(^|/)\." - [F,L]
-    RewriteRule ^(?:src|var|vendor)(?:/|$) - [F,L,NC]
-    RewriteRule ^(?:composer\.(?:json|lock)|README\.md)$ - [F,L,NC]
+    RewriteRule ^(?:db|src|var|vendor)(?:/|$) - [F,L,NC]
+    RewriteRule ^(?:composer\.(?:json|lock)|phinx\.php|README\.md)$ - [F,L,NC]
 
     # Support hosting where the Apache document root is the project directory.
     RewriteRule ^$ public/index.php [L]

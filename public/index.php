@@ -19,7 +19,7 @@ if (str_starts_with($uri, '/assets/') && is_file(__DIR__ . $uri)) {
 }
 
 PasswordAuth::startSession();
-$database = new Database(dirname(__DIR__) . '/var/gentree.sqlite');
+$database = new Database();
 $accountRepository = new AccountRepository($database->pdo());
 $auth = new PasswordAuth($database->pdo());
 header('Cache-Control: no-store, private');

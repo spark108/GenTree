@@ -18,11 +18,24 @@
     "php": "^8.2",
     "ext-pdo": "*",
     "ext-pdo_sqlite": "*",
-    "alathea/auth-client": "dev-main"
+    "alathea/auth-client": "dev-main",
+    "robmorgan/phinx": "^0.16.12"
+  },
+  "config": {
+    "platform": {
+      "php": "8.2.0"
+    }
   },
   "scripts": {
-    "serve": "php -S 127.0.0.1:8097 -t public public/index.php",
+    "migrate": "phinx migrate --configuration phinx.php --environment local",
+    "migration:status": "phinx status --configuration phinx.php --environment local",
+    "serve": [
+      "@migrate",
+      "@php -S 127.0.0.1:8097 -t public public/index.php"
+    ],
     "check": [
+      "php -l phinx.php",
+      "php -l db/migrations/20261207090000_baseline_legacy_database.php",
       "php -l public/index.php",
       "php -l src/Database.php",
       "php -l src/FamilyRepository.php",
